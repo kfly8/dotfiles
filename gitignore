@@ -65,3 +65,5 @@ drop-partition/
 
 work/
 .playwright-mcp/
+.worktrees/
+.visualizations/
