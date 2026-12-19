@@ -1,0 +1,122 @@
+#!/usr/bin/env perl
+# summary: Rank the tool calls of recent Claude Code and Codex sessions by output size, to find what to turn into a tool.
+#
+# Usage:
+#   tool-usage [--days N] [--top N] [--dir PATH]
+#   tool-usage                 # sessions of this directory and its sibling worktrees (same prefix), last 7 days
+#   tool-usage --days 30 --top 25
+#
+# Groups calls by tool, and shell calls by their first command (git and gh
+# by their subcommand). Calls of the tools in ~/.agents/bin are counted under
+# their own names, so you can see whether they are used. The output size is
+# what the tool printed into the conversation, in characters.
+use v5.40;
+use utf8;
+use open qw(:std :encoding(UTF-8));
+use File::Find;
+use File::Basename qw(basename);
+use Cwd qw(getcwd);
+
+my $JSON = eval { require Cpanel::JSON::XS; Cpanel::JSON::XS->new->utf8(0) }
+  // do { require JSON::PP; JSON::PP->new->utf8(0) };
+
+my ($days, $top, $dir) = (7, 15, getcwd());
+while (@ARGV) {
+  my $a = shift @ARGV;
+  if    ($a eq '--days') { $days = shift @ARGV }
+  elsif ($a eq '--top')  { $top = shift @ARGV }
+  elsif ($a eq '--dir')  { $dir = shift @ARGV }
+  elsif ($a =~ /^(?:-h|--help)$/) {
+    open my $self, '<', $0 or die $!;
+    while (<$self>) { last unless /^#/; next if /^#!/; s/^# ?//; print }
+    exit 0;
+  }
+  else { die "unknown option: $a\n" }
+}
+my $since = time - $days * 86400;
+my $bin = "$ENV{HOME}/.agents/bin";
+my %own = map { basename($_) => 1 } grep { -x } glob "$bin/*";
+
+sub text_of ($c) {
+  return $c if !ref $c;
+  return join '', map { ref $_ eq 'HASH' ? ($_->{text} // '') : '' } @$c if ref $c eq 'ARRAY';
+  return text_of($c->{content} // $c->{output} // '') if ref $c eq 'HASH';
+  return '';
+}
+
+sub label ($name, $input) {
+  my $cmd = ref $input eq 'HASH' ? ($input->{command} // $input->{cmd} // '') : '';
+  $cmd = join ' ', @$cmd if ref $cmd eq 'ARRAY';
+  return $name unless $cmd ne '' && $name =~ /^(?:Bash|exec_command|shell|local_shell|exec)$/;
+  for my $tool (keys %own) { return "bin/$tool" if $cmd =~ m{(?:^|[\s/;&|(])\Q$tool\E(?:\s|$)} }
+  # Codex may wrap the shell command in JavaScript: await eval(load(''))(`cmd`).
+  $cmd = $1 if $cmd =~ /^\s*(?:await|text|let|const|store|for)\b/ && $cmd =~ /`([^`]+)`/;
+  $cmd =~ s/^\s*(?:cd\s+\S+\s*(?:&&|;|\n)\s*|[A-Z_]+=\S+\s+)*//;
+  my @w = split /\s+/, $cmd;
+  my $first = basename($w[0] // '');
+  return "$first $w[1]" if $first =~ /^(?:git|gh|pnpm|npm)$/ && defined $w[1] && $w[1] !~ /^-/;
+  return $first;
+}
+
+my (%chars, %calls, %sessions);
+sub add ($kind, $label, $n) { $chars{$kind}{$label} += $n; $calls{$kind}{$label}++ }
+
+# Claude Code: one folder per working directory.
+(my $key = $dir) =~ s{[/.]}{-}g;
+for my $file (glob "$ENV{HOME}/.claude/projects/$key*/*.jsonl") {
+  next if (stat $file)[9] < $since;
+  $sessions{claude}++;
+  my (%use, %out);
+  open my $fh, '<:encoding(UTF-8)', $file or next;
+  while (my $l = <$fh>) {
+    next unless index($l, '"tool_use"') >= 0 || index($l, '"tool_result"') >= 0;
+    my $o = eval { $JSON->decode($l) } or next;
+    my $content = ref $o->{message} eq 'HASH' ? $o->{message}{content} : undef;
+    next unless ref $content eq 'ARRAY';
+    for my $c (@$content) {
+      next unless ref $c eq 'HASH';
+      if (($c->{type} // '') eq 'tool_use') { $use{$c->{id}} = [$c->{name}, $c->{input}] }
+      elsif (($c->{type} // '') eq 'tool_result') { $out{$c->{tool_use_id}} = length text_of($c->{content}) }
+    }
+  }
+  add('claude', label(@{ $use{$_} }), $out{$_} // 0) for keys %use;
+}
+
+# Codex: sessions whose working directory is this one.
+find({ no_chdir => 1, wanted => sub {
+  my $file = $_;
+  return unless $file =~ /\.jsonl$/ && (stat $file)[9] >= $since;
+  open my $fh, '<:encoding(UTF-8)', $file or return;
+  my $head = '';
+  $head .= <$fh> // '' for 1 .. 3;
+  return unless index($head, qq{"cwd":"$dir}) >= 0;
+  $sessions{codex}++;
+  my (%use, %out);
+  while (my $l = <$fh>) {
+    next unless $l =~ /"(?:function|custom_tool)_call/;
+    my $p = eval { $JSON->decode($l)->{payload} } or next;
+    my $type = $p->{type} // '';
+    if ($type eq 'function_call') {
+      my $args = eval { $JSON->decode($p->{arguments} // '') } // { cmd => $p->{arguments} };
+      $use{$p->{call_id}} = [$p->{name}, ref $args eq 'HASH' ? $args : {}];
+    }
+    elsif ($type eq 'custom_tool_call') { $use{$p->{call_id}} = [$p->{name}, { cmd => $p->{input} // '' }] }
+    elsif ($type =~ /_output$/) { $out{$p->{call_id}} = length text_of($p->{output}) }
+  }
+  add('codex', label(@{ $use{$_} }), $out{$_} // 0) for keys %use;
+} }, grep { -d } "$ENV{HOME}/.codex/sessions");
+
+for my $kind (qw(claude codex)) {
+  my $total = 0;
+  $total += $_ for values %{ $chars{$kind} // {} };
+  printf "== %s: %d sessions, %.2fM chars of tool output (last %d days)\n",
+    $kind, $sessions{$kind} // 0, $total / 1e6, $days;
+  next unless $total;
+  my @rank = sort { $chars{$kind}{$b} <=> $chars{$kind}{$a} } keys %{ $chars{$kind} };
+  for my $l (@rank[0 .. ($#rank < $top - 1 ? $#rank : $top - 1)]) {
+    printf "  %8.2fM %5.1f%% %6d calls  avg %6d  %s\n", $chars{$kind}{$l} / 1e6,
+      100 * $chars{$kind}{$l} / $total, $calls{$kind}{$l}, $chars{$kind}{$l} / $calls{$kind}{$l}, $l;
+  }
+  my @mine = grep { /^bin\// } @rank;
+  say '  own tools: ' . (@mine ? join(', ', map { "$_ $calls{$kind}{$_}" } @mine) : 'not used');
+}
