@@ -1,0 +1,101 @@
+#!/usr/bin/env perl
+# summary: List the top-level symbols and routes a diff touches, and where the exported ones are used.
+#
+# Usage:
+#   change-impact                 # merge-base of HEAD and origin/main .. HEAD
+#   change-impact <base> [<head>]
+#
+# For each changed JS/TS file (tests excluded), prints the symbols whose line
+# range the diff touches. Exported symbols and routes get the places in other
+# files that use them (files that also mention the module's name). Give the
+# list to a reviewer together with the full diff, so it checks the callers too.
+use v5.40;
+use utf8;
+use open qw(:std :encoding(UTF-8));
+use File::Basename qw(basename dirname);
+use File::Temp qw(tempdir);
+use FindBin;
+
+if (@ARGV && $ARGV[0] =~ /^(?:-h|--help)$/) {
+  open my $self, '<', $0 or die $!;
+  while (<$self>) { last unless /^#/; next if /^#!/; s/^# ?//; print }
+  exit 0;
+}
+
+sub run (@cmd) {
+  open my $fh, '-|', @cmd or die "cannot run $cmd[0]: $!";
+  local $/;
+  my $out = <$fh> // '';
+  close $fh;
+  return $out;
+}
+sub git (@args) { run('git', @args) }
+
+chomp(my $repo = git('rev-parse', '--show-toplevel'));
+die "not in a git repository\n" unless $repo;
+chdir $repo or die $!;
+my ($base, $head) = @ARGV;
+$head //= 'HEAD';
+chomp($head = git('rev-parse', $head));
+unless (defined $base) {
+  chomp($base = git('merge-base', $head, 'origin/main'));
+  die "no merge-base with origin/main; pass <base>\n" unless $base;
+}
+chomp($base = git('rev-parse', $base));
+
+# outline needs the typescript package: use this checkout, or the main worktree.
+my $ts_dir = $repo;
+unless (-d "$repo/node_modules/typescript") {
+  chomp(my $common = git('rev-parse', '--path-format=absolute', '--git-common-dir'));
+  my $main = dirname($common);
+  $ts_dir = $main if -d "$main/node_modules/typescript";
+}
+
+my $tmp = tempdir(CLEANUP => 1);
+my @files = grep { /\.m?[jt]sx?$/ && !/\.(?:test|spec)\./ }
+  split /\n/, git('diff', '--name-only', '--diff-filter=AM', $base, $head);
+say "# Change impact (@{[substr $base, 0, 8]}..@{[substr $head, 0, 8]})";
+my $printed = 0;
+for my $f (@files) {
+  my @ranges;
+  for (split /\n/, git('diff', '-U0', $base, $head, '--', $f)) {
+    push @ranges, [$1, $2 // 1] if /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/;
+  }
+  my $src = git('show', "$head:$f");
+  next unless length $src;
+  my ($ext) = $f =~ /(\.[^.]+)$/;
+  my $copy = "$tmp/file$ext";
+  open my $out, '>', $copy or die $!;
+  print $out $src;
+  close $out;
+  my $outline = do { chdir $ts_dir; my $o = run("$FindBin::Bin/outline", $copy); chdir $repo; $o };
+  my @touched;
+  for (split /\n/, $outline) {
+    next unless /^(.*?)\s+\[(\d+)-(\d+)\]$/;
+    my ($label, $a, $b) = ($1, $2, $3);
+    push @touched, $label if grep { $_->[0] <= $b && $_->[0] + ($_->[1] || 1) - 1 >= $a } @ranges;
+  }
+  next unless @touched;
+  $printed++;
+  say "\n## $f";
+  (my $stem = basename($f)) =~ s/\.[^.]+$//;
+  my %users = map { s/^[^:]+://r => 1 } split /\n/, git('grep', '-l', '-F', $stem, $head, '--');
+  for my $label (@touched) {
+    unless ($label =~ /^(?:export|GET|POST|PUT|PATCH|DELETE|ALL|QUERY|OPTIONS|ON)\b/) {
+      say "- `$label` (local to this file)";
+      next;
+    }
+    my ($name) = (split ' ', $label)[-1] =~ /([^.]+)$/;
+    my @refs;
+    if ($name =~ /^[A-Za-z_\$][\w\$]*$/) {
+      for (split /\n/, git('grep', '-n', '-w', '-F', $name, $head, '--')) {
+        my (undef, $path, $rest) = split /:/, $_, 3;
+        push @refs, "$path:$rest" if $path ne $f && $users{$path};
+      }
+    }
+    say "- `$label`: used in @{[scalar @refs]} places elsewhere";
+    say '  - ', substr($_, 0, 160) for @refs[0 .. ($#refs < 7 ? $#refs : 7)];
+    say "  - ... @{[@refs - 8]} more" if @refs > 8;
+  }
+}
+say "\n(no top-level JS/TS symbol touched)" unless $printed;

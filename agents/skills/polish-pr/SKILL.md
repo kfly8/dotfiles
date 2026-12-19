@@ -57,14 +57,21 @@ Every push invalidates earlier evidence.
 
 ## 2. Self-review on the draft
 
-- Read the cumulative diff against the actual base with fresh eyes: spawn a
-  subagent that does not inherit the conversation (Claude: Agent tool, not fork;
-  Codex: `spawn_agent` without forked context). Give it only the diff, the
-  repository rules, and the PR body. Ask for findings with file/line and the
-  input or state that breaks.
-- Then run `code-review` and `simplify` on the changed code when available
-  (Codex: an equivalent fresh-context subagent for bugs, then one for
-  simplification). Fix only findings you can state concretely.
+- Commit, then run `~/.agents/bin/codex-review` in the PR's worktree (in a stack,
+  add `--base <lower branch>`). It gives Codex, read-only, the title, the full
+  diff and the `change-impact` list (the symbols the diff touches and their
+  callers), and prints the findings in about a minute. Works the same when
+  Codex itself runs this skill.
+  - Why this reviewer: on 10 past slide PRs where Pullfrog found something,
+    this setup found 8 of Pullfrog's 11 findings in about 40 s each; a
+    fresh-context Claude subagent found 4 in about 4 minutes and 110K tokens.
+- When the diff is large (over about 400 changed lines) or touches shared
+  state, also spawn a subagent that does not inherit the conversation (Claude:
+  Agent tool, not fork) with only the diff, the repository rules and the PR
+  body. It finds different things from Codex.
+- Check each finding against the code before acting: findings can be wrong.
+  Fix only findings you can state concretely. Run `simplify` on the changed
+  code when available.
 - Run the affected test suites plus targeted regressions. A local failure that
   looks unrelated must be reproduced on the base before calling it pre-existing.
 - Push, update the PR body to match the actual diff, and wait for CI.

@@ -1,0 +1,87 @@
+#!/usr/bin/env perl
+# summary: Review the current branch with Codex (read-only), given the full diff and the change-impact list.
+#
+# Usage:
+#   codex-review                  # diff from the merge-base with origin/main to HEAD
+#   codex-review --base <ref>     # e.g. the lower branch of a stack
+#   codex-review --title '<PR title>' --keep
+#
+# Run it in the PR's worktree, after committing. Codex runs with a read-only
+# sandbox and gets only the title, the full diff, the change-impact list and the
+# repository's AGENTS.md (it loads that itself). Prints the findings, one per
+# line as "- [blocking|non-blocking] path:line — ...", or "NO FINDINGS", then
+# the time and tokens used. --keep leaves the brief, diff and raw log in a
+# temporary folder and prints its path.
+use v5.40;
+use utf8;
+use open qw(:std :encoding(UTF-8));
+use File::Path qw(remove_tree);
+use File::Temp qw(tempdir);
+use FindBin;
+use Getopt::Long qw(GetOptions);
+use JSON::PP ();
+use Time::HiRes qw(time);
+
+if (@ARGV && $ARGV[0] =~ /^(?:-h|--help)$/) {
+  open my $self, '<', $0 or die $!;
+  while (<$self>) { last unless /^#/; next if /^#!/; s/^# ?//; print }
+  exit 0;
+}
+GetOptions('base=s' => \my $base, 'title=s' => \my $title, 'keep' => \my $keep) or die "see --help\n";
+
+sub run (@cmd) {
+  open my $fh, '-|', @cmd or die "cannot run $cmd[0]: $!";
+  local $/;
+  my $out = <$fh> // '';
+  close $fh;
+  return $out;
+}
+
+chomp(my $repo = run('git', 'rev-parse', '--show-toplevel'));
+die "not in a git repository\n" unless $repo;
+chdir $repo or die $!;
+chomp($base = $base ? run('git', 'merge-base', 'HEAD', $base) : run('git', 'merge-base', 'HEAD', 'origin/main'));
+die "no merge-base; pass --base\n" unless $base;
+unless (defined $title) {
+  chomp($title = run('sh', '-c', 'gh pr view --json title --jq .title 2>/dev/null'));
+  chomp($title = run('git', 'log', '-1', '--format=%s')) unless length $title;
+}
+warn "codex-review: uncommitted changes are not reviewed\n" if length run('git', 'status', '--porcelain', '--untracked-files=no');
+
+my $dir = tempdir('codex-review-XXXXXX', TMPDIR => 1);
+sub write_file ($path, $text) { open my $fh, '>', $path or die $!; print $fh $text; close $fh }
+write_file("$dir/diff.patch", run('git', 'diff', $base, 'HEAD'));
+write_file("$dir/impact.md", run("$FindBin::Bin/change-impact", $base, 'HEAD'));
+write_file("$dir/brief.md", <<"EOB");
+AGENTS.md is already loaded. Review this pull request read-only. Do not edit anything.
+
+Title: $title
+Full diff against its base: $dir/diff.patch (read all of it)
+Change impact (symbols the diff touches and where the exported ones are used): $dir/impact.md
+
+Read the whole diff, then the code around it and the impact list as needed. Report only defects you can state concretely: a bug, a broken rule from AGENTS.md, a missed case, or a test that does not check what it claims. For each, give the file and line, the input or state that breaks it, and what goes wrong. No style preferences.
+
+Answer with at most 8 findings, most severe first, in this form, and nothing else:
+- [blocking|non-blocking] path:line — what breaks, with the input or state
+If you find nothing, answer: NO FINDINGS
+EOB
+
+my $start = time;
+my $log = run('sh', '-c',
+  qq{codex exec --sandbox read-only --ephemeral --json -C "\$1" -o "\$2/answer.md" - < "\$2/brief.md" 2>"\$2/stderr.log"},
+  'sh', $repo, $dir);
+write_file("$dir/events.jsonl", $log);
+my ($in, $cached, $out) = (0, 0, 0);
+for (split /\n/, $log) {
+  next unless /"usage"/;
+  my $u = eval { JSON::PP->new->decode($_)->{usage} } or next;
+  $in += $u->{input_tokens} // 0;
+  $cached += $u->{cached_input_tokens} // 0;
+  $out += $u->{output_tokens} // 0;
+}
+my $answer = -s "$dir/answer.md" ? do { open my $fh, '<', "$dir/answer.md"; local $/; <$fh> } : '';
+if (length $answer) { print $answer =~ s/\s*\z/\n/r }
+else { print "codex-review: no answer from Codex; see $dir/stderr.log\n"; $keep = 1 }
+printf "(%.0fs; tokens: input %d, cached %d, output %d)\n", time - $start, $in, $cached, $out;
+say "(files kept in $dir)" if $keep;
+remove_tree($dir) unless $keep;
