@@ -1,0 +1,62 @@
+#!/usr/bin/env perl
+# summary: Search with ripgrep, but print match counts per file and only a few short matching lines each.
+#
+# Usage:
+#   rg-brief <pattern> [paths...] [rg options...]
+#   rg-brief 'defineHandler\(' src
+#   rg-brief -F 'F49-AC38' src docs
+#   rg-brief --per-file 10 --files 50 'safeParse' src   # defaults: 3 lines, 30 files
+#
+# Options other than --per-file and --files go to rg as they are.
+# Lines are cut at 160 characters. For every line of one file, use rg on that file.
+use v5.40;
+use utf8;
+use open qw(:std :encoding(UTF-8));
+
+my ($per_file, $max_files) = (3, 30);
+my @rg;
+while (@ARGV) {
+  my $a = shift @ARGV;
+  if    ($a eq '--per-file') { $per_file = shift @ARGV }
+  elsif ($a eq '--files')    { $max_files = shift @ARGV }
+  elsif ($a =~ /^(?:-h|--help)$/ && !@rg) {
+    open my $self, '<', $0 or die $!;
+    while (<$self>) { last unless /^#/; next if /^#!/; s/^# ?//; print }
+    exit 0;
+  }
+  else { push @rg, $a }
+}
+die "usage: rg-brief <pattern> [paths...] [rg options...]\n" unless @rg;
+
+open my $fh, '-|:encoding(UTF-8)', 'rg', '--line-number', '--no-heading',
+  '--color', 'never', '--with-filename', @rg
+  or die "rg: $!";
+my (%lines, %count, @order);
+while (my $l = <$fh>) {
+  chomp $l;
+  my ($file, $n, $text) = $l =~ /^(.*?):(\d+):(.*)$/ or next;
+  push @order, $file unless $count{$file}++;
+  next if $lines{$file} && $lines{$file}->@* >= $per_file;
+  $text =~ s/^\s+//;
+  $text = substr($text, 0, 157) . '...' if length $text > 160;
+  push $lines{$file}->@*, "$n: $text";
+}
+close $fh;
+
+unless (@order) { say 'No match.'; exit 1 }
+my $total = 0;
+$total += $_ for values %count;
+my @shown = @order > $max_files ? @order[0 .. $max_files - 1] : @order;
+for my $file (@shown) {
+  say "$file ($count{$file})";
+  say "    $_" for $lines{$file}->@*;
+  my $rest = $count{$file} - $lines{$file}->@*;
+  say "    ... $rest more" if $rest > 0;
+}
+my $hidden = @order - @shown;
+if ($hidden) {
+  my $n = 0;
+  $n += $count{$_} for @order[@shown .. $#order];
+  say "... $hidden more files ($n matches)";
+}
+say scalar(@order) . " files, $total matching lines";

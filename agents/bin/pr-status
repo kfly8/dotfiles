@@ -1,0 +1,97 @@
+#!/usr/bin/env perl
+# summary: One compact view of a PR: head, mergeability, CI by state, the latest bot review on the head, and open findings.
+#
+# Usage:
+#   pr-status <PR number | URL> [-R owner/repo] [--reviewer login]
+#   pr-status 1523
+#   pr-status 1523 --reviewer 'pullfrog[bot]'   # default reviewer
+#
+# Prints the review's findings (lines with P0-P3 or a "### " heading) rather
+# than the whole body, and inline comments by the reviewer with whether you
+# replied. For the whole review: gh api repos/<repo>/pulls/<n>/reviews
+use v5.40;
+use utf8;
+use open qw(:std :encoding(UTF-8));
+use JSON::PP;
+
+my ($repo, $reviewer, $pr) = (undef, 'pullfrog[bot]', undef);
+while (@ARGV) {
+  my $a = shift @ARGV;
+  if    ($a eq '-R')         { $repo = shift @ARGV }
+  elsif ($a eq '--reviewer') { $reviewer = shift @ARGV }
+  elsif ($a =~ /^(?:-h|--help)$/) {
+    open my $self, '<', $0 or die $!;
+    while (<$self>) { last unless /^#/; next if /^#!/; s/^# ?//; print }
+    exit 0;
+  }
+  else { $pr = $a }
+}
+die "usage: pr-status <PR> [-R owner/repo] [--reviewer login]\n" unless defined $pr;
+if ($pr =~ m{github\.com/([^/]+/[^/]+)/pull/(\d+)}) { ($repo, $pr) = ($1, $2) }
+
+sub run (@cmd) {
+  open my $err, '>&', \*STDERR;
+  open STDERR, '>', '/dev/null';
+  open my $fh, '-|', @cmd or die "$cmd[0]: $!";
+  open STDERR, '>&', $err;
+  local $/;
+  my $out = <$fh> // '';
+  close $fh;
+  return $out;
+}
+sub json (@cmd) {
+  my $out = run(@cmd);
+  return $out =~ /\S/ ? JSON::PP->new->decode($out) : undef;
+}
+
+$repo //= run('sh', '-c', 'gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null') =~ s/\s+//gr;
+my $v = json('sh', '-c', join ' ', 'gh pr view', quotemeta($pr), '-R', quotemeta($repo),
+  '--json number,title,state,isDraft,headRefOid,headRefName,baseRefName,mergeable,mergeStateStatus,url 2>/dev/null')
+  or die "pr-status: cannot read PR $pr in $repo\n";
+my $head = $v->{headRefOid};
+say "#$v->{number} $v->{title}";
+say "  $v->{state}" . ($v->{isDraft} ? ' (draft)' : '') . "  $v->{headRefName} -> $v->{baseRefName}  head "
+  . substr($head, 0, 8) . "  $v->{mergeable} $v->{mergeStateStatus}";
+
+# CI: counts per bucket, names of the ones that need attention.
+my $checks = json('sh', '-c', join ' ', 'gh pr checks', quotemeta($pr), '-R', quotemeta($repo),
+  '--json name,bucket 2>/dev/null') // [];
+my %by;
+push $by{$_->{bucket}}->@*, $_->{name} for @$checks;
+say '  CI: ' . (join(' ', map { "$_=" . scalar $by{$_}->@* } sort keys %by) || 'no checks');
+for my $b (qw(fail pending cancel)) {
+  say "    $b: $_" for ($by{$b} // [])->@*;
+}
+
+# Latest review by the reviewer, and whether it is on the head.
+my $reviews = json('gh', 'api', '--paginate', "repos/$repo/pulls/$pr/reviews") // [];
+my @mine = grep { $_->{user}{login} eq $reviewer } @$reviews;
+if (my $r = $mine[-1]) {
+  my $on = $r->{commit_id} eq $head ? 'on head' : 'NOT on head (' . substr($r->{commit_id}, 0, 8) . ')';
+  say "  Review by $reviewer: $on";
+  my $body = $r->{body} =~ s/<!--.*?-->//gsr =~ s/<sup>.*//sr;
+  my @lines = grep { /\S/ } split /\n/, $body;
+  my @keep = grep { /^\s*>/ || /^#{2,4} / || /\bP[0-3]\b/ } @lines;
+  @keep = @lines[0 .. ($#lines < 2 ? $#lines : 2)] unless @keep;
+  for (@keep) {
+    s/\s+/ /g;
+    $_ = substr($_, 0, 300) . '...' if length > 303;
+    say "    $_";
+  }
+}
+else { say "  Review by $reviewer: none" }
+
+# Inline comments by the reviewer; a reply from anyone else counts as answered.
+my $comments = json('gh', 'api', '--paginate', "repos/$repo/pulls/$pr/comments") // [];
+my %replied;
+$replied{$_->{in_reply_to_id}} = 1 for grep { $_->{in_reply_to_id} && $_->{user}{login} ne $reviewer } @$comments;
+my @inline = grep { $_->{user}{login} eq $reviewer && !$_->{in_reply_to_id} } @$comments;
+if (@inline) {
+  say '  Inline by ' . $reviewer . ': ' . scalar(@inline) . ' (' . scalar(grep { !$replied{$_->{id}} } @inline) . ' without reply)';
+  for my $c (@inline) {
+    my ($first) = grep { /\S/ } split /\n/, $c->{body};
+    $first =~ s/\s+/ /g;
+    $first = substr($first, 0, 200) . '...' if length $first > 203;
+    say sprintf '    %s %s:%s %s', ($replied{$c->{id}} ? 'replied' : 'OPEN   '), $c->{path}, $c->{line} // $c->{original_line} // '?', $first;
+  }
+}

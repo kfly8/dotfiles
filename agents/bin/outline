@@ -1,0 +1,142 @@
+#!/usr/bin/env node
+// summary: Show the outline of a file (TS/JS symbols or Markdown headings) with line ranges, or print one symbol or section.
+//
+// Usage:
+//   outline <file>                 # list top-level symbols / headings with line ranges
+//   outline <file> <name>          # print only that symbol, route or section
+//   outline <file> <name> --head N # print at most N lines of it
+//
+// TS/JS: functions, classes, consts, types, interfaces, enums, exported
+// defaults, and route registrations such as app.get('/path', ...).
+// <name> matches a symbol name, a route ("GET /x" or "/x"), or a class member
+// as Class.member. Markdown: <name> matches a heading (substring).
+'use strict'
+const fs = require('node:fs')
+const path = require('node:path')
+
+const args = process.argv.slice(2)
+if (!args.length || args[0] === '-h' || args[0] === '--help') {
+  const own = fs.readFileSync(__filename, 'utf8').split('\n')
+  for (const line of own.slice(1)) {
+    if (!line.startsWith('//')) break
+    console.log(line.replace(/^\/\/ ?/, ''))
+  }
+  process.exit(args.length ? 0 : 2)
+}
+let head = Infinity
+const h = args.indexOf('--head')
+if (h >= 0) {
+  head = Number(args[h + 1])
+  args.splice(h, 2)
+}
+const [file, name] = args
+const source = fs.readFileSync(file, 'utf8')
+const lines = source.split('\n')
+
+function print(start, end) {
+  const last = Math.min(end, start + head - 1)
+  for (let i = start; i <= last; i++) console.log(`${i}\t${lines[i - 1]}`)
+  if (last < end) console.log(`... ${end - last} more lines (${start}-${end})`)
+}
+
+function markdown() {
+  const heads = []
+  let fence = false
+  lines.forEach((line, i) => {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence
+    const m = !fence && /^(#{1,6})\s+(.*)$/.exec(line)
+    if (m) heads.push({ level: m[1].length, title: m[2], start: i + 1 })
+  })
+  heads.forEach((x, i) => {
+    const next = heads.slice(i + 1).find((y) => y.level <= x.level)
+    x.end = next ? next.start - 1 : lines.length
+  })
+  if (!name) {
+    for (const x of heads)
+      console.log(`${'  '.repeat(x.level - 1)}${x.title}  [${x.start}-${x.end}]`)
+    return
+  }
+  const hit = heads.filter((x) => x.title.includes(name))
+  if (!hit.length) fail(heads.map((x) => x.title))
+  for (const x of hit) print(x.start, x.end)
+}
+
+function loadTs() {
+  for (const base of [process.cwd(), path.dirname(path.resolve(file))]) {
+    try {
+      return require(require.resolve('typescript', { paths: [base] }))
+    } catch {}
+  }
+  console.error('outline: the typescript package is not installed here')
+  process.exit(1)
+}
+
+function code() {
+  const ts = loadTs()
+  const kind = /\.[mc]?tsx$|\.jsx$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, kind)
+  const lineOf = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1
+  const items = []
+  const add = (label, node, keys) =>
+    items.push({ label, keys, start: lineOf(node.getStart(sf)), end: lineOf(node.getEnd()) })
+  const ROUTE = /^(get|post|put|patch|delete|all|on|use|route)$/
+
+  function routeCall(expr, node) {
+    // app.get('/x', ...) possibly chained: app.use(mw).get('/y', ...)
+    for (let e = expr; e && ts.isCallExpression(e); ) {
+      const callee = e.expression
+      if (!ts.isPropertyAccessExpression(callee)) break
+      const method = callee.name.text
+      const first = e.arguments[0]
+      if (ROUTE.test(method) && first && ts.isStringLiteralLike(first)) {
+        const label = `${method.toUpperCase()} ${first.text}`
+        items.push({
+          label,
+          keys: [label, first.text],
+          start: lineOf(e.getStart(sf)),
+          end: lineOf(e.getEnd()),
+        })
+      }
+      e = callee.expression
+    }
+  }
+
+  for (const st of sf.statements) {
+    const exp = st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ? 'export ' : ''
+    if (ts.isFunctionDeclaration(st) && st.name) add(`${exp}function ${st.name.text}`, st, [st.name.text])
+    else if (ts.isClassDeclaration(st) && st.name) {
+      add(`${exp}class ${st.name.text}`, st, [st.name.text])
+      for (const m of st.members)
+        if (m.name && ts.isIdentifier(m.name))
+          add(`  ${st.name.text}.${m.name.text}`, m, [`${st.name.text}.${m.name.text}`])
+    } else if (ts.isInterfaceDeclaration(st)) add(`${exp}interface ${st.name.text}`, st, [st.name.text])
+    else if (ts.isTypeAliasDeclaration(st)) add(`${exp}type ${st.name.text}`, st, [st.name.text])
+    else if (ts.isEnumDeclaration(st)) add(`${exp}enum ${st.name.text}`, st, [st.name.text])
+    else if (ts.isVariableStatement(st)) {
+      for (const d of st.declarationList.declarations) {
+        const n = ts.isIdentifier(d.name) ? d.name.text : d.name.getText(sf)
+        add(`${exp}const ${n}`, st.declarationList.declarations.length > 1 ? d : st, [n])
+        if (d.initializer && ts.isCallExpression(d.initializer)) routeCall(d.initializer)
+      }
+    } else if (ts.isExportAssignment(st)) add('export default', st, ['default'])
+    else if (ts.isExpressionStatement(st) && ts.isCallExpression(st.expression)) routeCall(st.expression)
+  }
+  items.sort((a, b) => a.start - b.start)
+
+  if (!name) {
+    console.log(`${file} (${lines.length} lines)`)
+    for (const x of items) console.log(`${x.label}  [${x.start}-${x.end}]`)
+    return
+  }
+  const hit = items.filter((x) => x.keys.includes(name))
+  if (!hit.length) fail(items.map((x) => x.keys[0]))
+  for (const x of hit) print(x.start, x.end)
+}
+
+function fail(names) {
+  console.error(`outline: "${name}" is not in ${file}. Names: ${[...new Set(names)].slice(0, 40).join(', ')}`)
+  process.exit(1)
+}
+
+if (/\.(md|markdown)$/i.test(file)) markdown()
+else code()

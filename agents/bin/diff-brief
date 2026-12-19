@@ -1,0 +1,78 @@
+#!/usr/bin/env perl
+# summary: Summarize a git diff per file (status, +/- lines, changed functions) without printing the hunks.
+#
+# Usage:
+#   diff-brief [git-diff-args...]
+#   diff-brief origin/main...HEAD
+#   diff-brief --cached
+#   diff-brief origin/main...HEAD -- src/share
+#   diff-brief --hunks 3 origin/main...HEAD   # at most 3 hunk headers per file (default 8)
+#
+# Read the summary first, then only the files you need:
+#   git diff <same args> -- <file>
+use v5.40;
+use utf8;
+use open qw(:std :encoding(UTF-8));
+
+my $max_hunks = 8;
+if (@ARGV && $ARGV[0] =~ /^(?:-h|--help)$/) {
+  open my $self, '<', $0 or die $!;
+  while (<$self>) { last unless /^#/; next if /^#!/; s/^# ?//; print }
+  exit 0;
+}
+if (@ARGV >= 2 && $ARGV[0] eq '--hunks') { (undef, $max_hunks) = splice @ARGV, 0, 2 }
+
+sub git (@args) {
+  open my $fh, '-|:encoding(UTF-8)', 'git', @args or die "git: $!";
+  local $/;
+  my $out = <$fh> // '';
+  close $fh or die "git @args failed\n";
+  return $out;
+}
+
+# Status and line counts per file.
+my (%stat, @order);
+for (split /\n/, git('diff', '--no-color', '--numstat', '-M', @ARGV)) {
+  my ($add, $del, $path) = split /\t/, $_, 3;
+  next unless defined $path;
+  push @order, $path;
+  $stat{$path} = { add => $add, del => $del, hunks => [] };
+}
+my %status;
+for (split /\n/, git('diff', '--no-color', '--name-status', '-M', @ARGV)) {
+  my ($s, @paths) = split /\t/;
+  my $path = $s =~ /^R/ ? "$paths[0] => $paths[1]" : $paths[0];
+  $status{$_} = substr($s, 0, 1) for $path, $paths[-1];
+}
+
+# Hunk headers carry the enclosing function or heading as git sees it.
+my $current;
+for (split /\n/, git('diff', '--no-color', '-U0', '-M', @ARGV)) {
+  if (/^\+\+\+ (?:b\/)?(.*)$/) {
+    my $new = $1;
+    ($current) = grep { $_ eq $new || /=> \Q$new\E$/ || /\Q$new\E$/ } @order;
+    next;
+  }
+  next unless $current && /^@@ -\S+ \+(\d+)(?:,(\d+))? @@ ?(.*)$/;
+  my ($line, $context) = ($1, $3);
+  $context =~ s/\s+/ /g;
+  $context = substr($context, 0, 80) . '...' if length $context > 83;
+  push $stat{$current}{hunks}->@*, $context eq '' ? "L$line" : "L$line $context";
+}
+
+my ($files, $adds, $dels) = (0, 0, 0);
+for my $path (@order) {
+  my $s = $stat{$path};
+  my $kind = $status{$path} // ($path =~ /=>/ ? 'R' : 'M');
+  my $counts = $s->{add} eq '-' ? 'binary' : "+$s->{add} -$s->{del}";
+  say "$kind $path ($counts)";
+  my @h = $kind eq 'A' ? () : $s->{hunks}->@*;
+  my $more = @h > $max_hunks ? @h - $max_hunks : 0;
+  splice @h, $max_hunks if $more;
+  say "    $_" for @h;
+  say "    ... $more more hunks" if $more;
+  $files++;
+  $adds += $s->{add} =~ /^\d+$/ ? $s->{add} : 0;
+  $dels += $s->{del} =~ /^\d+$/ ? $s->{del} : 0;
+}
+say "$files files, +$adds -$dels";

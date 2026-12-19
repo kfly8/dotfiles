@@ -1,1 +1,6 @@
 .devbox
+
+# agents: track the shared instructions, own tools and own skills only.
+# Skills installed by tools (see agents/.skill-lock.json) and synced ones stay local.
+/agents/skills/*
+!/agents/skills/polish-pr/

@@ -48,10 +48,17 @@ create_symlink "$PWD/config/memo"           "$HOME/.config/memo"
 create_symlink "$PWD/config/typos.toml"     "$HOME/.config/typos.toml"
 create_symlink "$PWD/config/git-wo"         "$HOME/.config/git-wo"
 
+create_symlink "$PWD/agents"          "$HOME/.agents"
+
 mkdir -p $HOME/.claude
+create_symlink "../.agents/AGENTS.md" "$HOME/.claude/CLAUDE.md"
+create_symlink "../.agents/skills"    "$HOME/.claude/skills"
 create_symlink "$PWD/claude/statusline.sh" "$HOME/.claude/statusline.sh"
 create_symlink "$PWD/claude/cmux-sidebar.sh" "$HOME/.claude/cmux-sidebar.sh"
 
 mkdir -p $HOME/bin
+
+mkdir -p $HOME/.codex
+create_symlink "../.agents/AGENTS.md" "$HOME/.codex/AGENTS.md"
 
 echo 'Done!'

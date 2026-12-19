@@ -1,0 +1,118 @@
+#!/usr/bin/env perl
+# summary: Print only the failing part of GitHub Actions logs (failed tests, errors) for a PR, a run or a job.
+#
+# Usage:
+#   ci-failures <PR number | run URL | job URL | run id> [-R owner/repo] [--max N]
+#   ci-failures 1523
+#   ci-failures https://github.com/o/r/actions/runs/123/job/456
+#   ci-failures --run 50475127922
+#
+# --max N caps the lines per failed job (default 60). For the full log of
+# one job, use: gh run view --job <id> --log
+use v5.40;
+use utf8;
+use open qw(:std :encoding(UTF-8));
+
+my ($repo, $max, $is_run, $target) = (undef, 60, 0, undef);
+while (@ARGV) {
+  my $a = shift @ARGV;
+  if    ($a eq '-R')                   { $repo = shift @ARGV }
+  elsif ($a eq '--max')                { $max = shift @ARGV }
+  elsif ($a eq '--run')                { $is_run = 1 }
+  elsif ($a =~ /^(?:-h|--help)$/) {
+    open my $self, '<', $0 or die $!;
+    while (<$self>) { last unless /^#/; next if /^#!/; s/^# ?//; print }
+    exit 0;
+  }
+  else { $target = $a }
+}
+die "usage: ci-failures <PR | run URL | job URL | run id> [-R owner/repo] [--max N]\n"
+  unless defined $target;
+
+sub gh (@args) {
+  open my $err, '>&', \*STDERR;
+  open STDERR, '>', '/dev/null';
+  open my $fh, '-|:encoding(UTF-8)', 'gh', @args, ($repo ? ('-R', $repo) : ()) or die "gh: $!";
+  open STDERR, '>&', $err;
+  local $/;
+  my $out = <$fh> // '';
+  close $fh;
+  return $out;
+}
+
+sub gh_api ($path) {
+  open my $err, '>&', \*STDERR;
+  open STDERR, '>', '/dev/null';
+  open my $fh, '-|:encoding(UTF-8)', 'gh', 'api', '--allow-escape-sequences', $path or die "gh: $!";
+  open STDERR, '>&', $err;
+  local $/;
+  my $out = <$fh> // '';
+  close $fh;
+  return $out;
+}
+
+$repo //= do {
+  my $r = `gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null`;
+  chomp $r;
+  $r;
+};
+if ($target =~ m{github\.com/([^/]+/[^/]+)/}) { $repo = $1 }
+
+# Collect failed jobs as [name, job id].
+my @jobs;
+if ($target =~ m{/job/(\d+)}) {
+  @jobs = (['job', $1]);
+}
+elsif ($is_run || $target =~ m{/runs/(\d+)}) {
+  my $run = $target =~ m{/runs/(\d+)} ? $1 : $target;
+  for (split /\n/, gh('run', 'view', $run, '--json', 'jobs', '--jq',
+         '.jobs[] | select(.conclusion=="failure") | "\(.databaseId)\t\(.name)"')) {
+    my ($id, $name) = split /\t/, $_, 2;
+    push @jobs, [$name, $id];
+  }
+}
+else {
+  for (split /\n/, gh('pr', 'checks', $target, '--json', 'name,bucket,link', '--jq',
+         '.[] | select(.bucket=="fail") | "\(.link)\t\(.name)"')) {
+    my ($link, $name) = split /\t/, $_, 2;
+    push @jobs, [$name, $1] if $link =~ m{/job/(\d+)};
+    say "$name: failed (no job log: $link)" unless $link =~ m{/job/\d+};
+  }
+}
+unless (@jobs) { say "No failed job."; exit 0 }
+
+for my $job (@jobs) {
+  my ($name, $id) = @$job;
+  my @lines = map {
+    s/\e\[[0-9;]*m//g;
+    s/^\x{feff}?\d{4}-\d\d-\d\dT[\d:.]+Z ?//;
+    $_;
+  } split /\n/, gh_api("repos/$repo/actions/jobs/$id/logs");
+
+  my @out;
+  # Vitest: the block between "Failed Tests" and the summary.
+  my $in = 0;
+  for (@lines) {
+    $in = 1 if /⎯+ Failed Tests? \d+ ⎯+|⎯+ Unhandled Errors? ⎯+/;
+    if ($in) {
+      push @out, $_ unless /^\s*$/ || /^\s*\d+\|/ || /^\s*\|\s*\^/;
+      $in = 0 if /^\s*Duration\s/;
+    }
+  }
+  # Summary lines and annotated errors from any tool.
+  push @out, grep { /^\s*(?:Test Files|Tests)\s/ || /##\[error\]/ } @lines;
+  # Nothing recognized: the tail before the step failed.
+  unless (@out) {
+    my ($end) = grep { $lines[$_] =~ /##\[error\]Process completed/ } 0 .. $#lines;
+    $end //= $#lines;
+    my $start = $end - 30 < 0 ? 0 : $end - 30;
+    @out = @lines[$start .. $end];
+  }
+  my %seen;
+  @out = grep { !$seen{$_}++ } @out;
+  my $more = @out > $max ? @out - $max : 0;
+  splice @out, $max if $more;
+  say "== $name (job $id)";
+  say for @out;
+  say "... $more more lines (gh run view --job $id --log)" if $more;
+}

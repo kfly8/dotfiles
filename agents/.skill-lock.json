@@ -1,0 +1,25 @@
+{
+  "skills": {
+    "gh-stack": {
+      "installedAt": "2026-08-03T11:41:18Z",
+      "skillFolderHash": "c95c8b5b4dd850f3fef007b304428f5684f2fb87",
+      "skillPath": "skills/gh-stack/SKILL.md",
+      "source": "github/gh-stack",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/github/gh-stack.git",
+      "updatedAt": "2026-08-03T11:41:19Z"
+    },
+    "hono": {
+      "commit": "e54ce51f6effaeb574ebd2629e89e086e14a2db3",
+      "installedAt": "2026-12-16T02:16:04.680Z",
+      "pluginName": "hono",
+      "skillFolderHash": "7c08bdf9e0ef1b119466ddc55ff6df9124515866",
+      "skillPath": "skills/hono/SKILL.md",
+      "source": "honojs/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/honojs/skills.git",
+      "updatedAt": "2026-12-16T02:16:04.680Z"
+    }
+  },
+  "version": 3
+}

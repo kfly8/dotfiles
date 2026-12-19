@@ -1,0 +1,14 @@
+#!/usr/bin/env perl
+# summary: List the tools in this folder with their one-line summaries. Run `<tool> --help` for usage.
+use v5.40;
+use File::Basename qw(dirname);
+use Cwd qw(abs_path);
+
+my $dir = dirname(abs_path($0));
+opendir my $dh, $dir or die "$dir: $!";
+for my $name (sort grep { !/^\./ && -f "$dir/$_" && -x _ } readdir $dh) {
+  open my $fh, '<', "$dir/$name" or next;
+  my ($summary) = map { m{^(?:#|//)\s*summary:\s*(.*)} ? $1 : () } <$fh>;
+  printf "%-14s %s\n", $name, $summary // '(no summary line)';
+}
+say "\nFolder: $dir";
