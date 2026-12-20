@@ -1,4 +1,4 @@
-#!/usr/bin/env perl
+#!/usr/bin/env -S mise exec perl@5.44 -- perl
 # summary: One compact view of a PR: head, mergeability, CI by state, the latest bot review on the head, and open findings.
 #
 # Usage:
@@ -9,7 +9,7 @@
 # Prints the review's findings (lines with P0-P3 or a "### " heading) rather
 # than the whole body, and inline comments by the reviewer with whether you
 # replied. For the whole review: gh api repos/<repo>/pulls/<n>/reviews
-use v5.40;
+use v5.44;
 use utf8;
 use open qw(:std :encoding(UTF-8));
 use JSON::PP;

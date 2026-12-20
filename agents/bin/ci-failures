@@ -1,4 +1,4 @@
-#!/usr/bin/env perl
+#!/usr/bin/env -S mise exec perl@5.44 -- perl
 # summary: Print only the failing part of GitHub Actions logs (failed tests, errors) for a PR, a run or a job.
 #
 # Usage:
@@ -9,7 +9,7 @@
 #
 # --max N caps the lines per failed job (default 60). For the full log of
 # one job, use: gh run view --job <id> --log
-use v5.40;
+use v5.44;
 use utf8;
 use open qw(:std :encoding(UTF-8));
 

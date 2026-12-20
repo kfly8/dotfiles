@@ -1,4 +1,4 @@
-#!/usr/bin/env perl
+#!/usr/bin/env -S mise exec perl@5.44 -- perl
 # summary: Summarize a git diff per file (status, +/- lines, changed functions) without printing the hunks.
 #
 # Usage:
@@ -10,7 +10,7 @@
 #
 # Read the summary first, then only the files you need:
 #   git diff <same args> -- <file>
-use v5.40;
+use v5.44;
 use utf8;
 use open qw(:std :encoding(UTF-8));
 

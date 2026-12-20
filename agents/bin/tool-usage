@@ -1,4 +1,4 @@
-#!/usr/bin/env perl
+#!/usr/bin/env -S mise exec perl@5.44 -- perl
 # summary: Rank the tool calls of recent Claude Code and Codex sessions by output size, to find what to turn into a tool.
 #
 # Usage:
@@ -10,7 +10,7 @@
 # by their subcommand). Calls of the tools in ~/.agents/bin are counted under
 # their own names, so you can see whether they are used. The output size is
 # what the tool printed into the conversation, in characters.
-use v5.40;
+use v5.44;
 use utf8;
 use open qw(:std :encoding(UTF-8));
 use File::Find;
