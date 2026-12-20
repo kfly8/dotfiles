@@ -9,6 +9,7 @@ brew bundle
 # Create symlinks
 sh ./create-links.sh
 
-# CPAN modules for the agent tools (agents/bin), into agents/local/<perl version>.
-# The tools also install them on their first run after a Perl upgrade.
-perl -Iagents/lib -MAgentTools::Local -e 1
+# CPAN modules for the agent tools (agents/bin), pinned in agents/cpanfile.snapshot.
+# Rerun `carmel install` in agents/ after upgrading Perl.
+cpanm -q -n Carmel
+(cd agents && carmel install)

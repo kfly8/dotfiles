@@ -15,7 +15,8 @@ use utf8;
 use open qw(:std :encoding(UTF-8));
 use FindBin;
 use lib "$FindBin::RealBin/../lib";
-use AgentTools::Local;
+BEGIN { $ENV{PERL_CARMEL_PATH} = "$FindBin::RealBin/.." }    # agents/, where carmel install ran
+use Carmel::Setup;
 use AgentTools qw(run json help_and_exit);
 
 my ($repo, $reviewer, $pr, $review, $timeout, $interval) = (undef, 'pullfrog[bot]', undef, 0, 45, 60);

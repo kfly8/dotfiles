@@ -1,5 +1,5 @@
-# CPAN modules for the tools in bin/. lib/AgentTools/Local.pm installs them into
-# local/<perl version>-<arch> on the first run of a tool under a new perl.
+# CPAN modules for the tools in bin/. Install with `carmel install` in this folder;
+# the tools load them through Carmel::Setup. Versions are pinned in cpanfile.snapshot.
 requires 'Cpanel::JSON::XS';
 requires 'IPC::Run3';
 requires 'Path::Tiny';

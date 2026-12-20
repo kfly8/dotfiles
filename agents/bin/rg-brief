@@ -14,7 +14,8 @@ use utf8;
 use open qw(:std :encoding(UTF-8));
 use FindBin;
 use lib "$FindBin::RealBin/../lib";
-use AgentTools::Local;
+BEGIN { $ENV{PERL_CARMEL_PATH} = "$FindBin::RealBin/.." }    # agents/, where carmel install ran
+use Carmel::Setup;
 use AgentTools qw(help_and_exit);
 
 my ($per_file, $max_files) = (3, 30);
