@@ -9,16 +9,11 @@
 # range the diff touches. Exported symbols and routes get the places in other
 # files that use them (files that also mention the module's name). Give the
 # list to a reviewer together with the full diff, so it checks the callers too.
-use v5.44;
-use utf8;
-use open qw(:std :encoding(UTF-8));
-use File::Basename qw(basename dirname);
-use File::Temp qw(tempdir);
 use FindBin;
 use lib "$FindBin::RealBin/../lib";
-BEGIN { $ENV{PERL_CARMEL_PATH} = "$FindBin::RealBin/.." }    # agents/, where carmel install ran
-use Carmel::Setup;
-use AgentTools qw(run help_and_exit);
+use agents qw(run help_and_exit);
+use File::Basename qw(basename dirname);
+use File::Temp qw(tempdir);
 use Path::Tiny qw(path);
 
 if (@ARGV && $ARGV[0] =~ /^(?:-h|--help)$/) { help_and_exit() }

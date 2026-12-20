@@ -9,14 +9,9 @@
 # Prints the review's findings (lines with P0-P3 or a "### " heading) rather
 # than the whole body, and inline comments by the reviewer with whether you
 # replied. For the whole review: gh api repos/<repo>/pulls/<n>/reviews
-use v5.44;
-use utf8;
-use open qw(:std :encoding(UTF-8));
 use FindBin;
 use lib "$FindBin::RealBin/../lib";
-BEGIN { $ENV{PERL_CARMEL_PATH} = "$FindBin::RealBin/.." }    # agents/, where carmel install ran
-use Carmel::Setup;
-use AgentTools qw(run json help_and_exit);
+use agents qw(run json help_and_exit);
 
 my ($repo, $reviewer, $pr) = (undef, 'pullfrog[bot]', undef);
 while (@ARGV) {

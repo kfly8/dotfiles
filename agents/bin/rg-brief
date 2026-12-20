@@ -9,14 +9,9 @@
 #
 # Options other than --per-file and --files go to rg as they are.
 # Lines are cut at 160 characters. For every line of one file, use rg on that file.
-use v5.44;
-use utf8;
-use open qw(:std :encoding(UTF-8));
 use FindBin;
 use lib "$FindBin::RealBin/../lib";
-BEGIN { $ENV{PERL_CARMEL_PATH} = "$FindBin::RealBin/.." }    # agents/, where carmel install ran
-use Carmel::Setup;
-use AgentTools qw(help_and_exit);
+use agents qw(help_and_exit);
 
 my ($per_file, $max_files) = (3, 30);
 my @rg;

@@ -12,16 +12,11 @@
 # line as "- [blocking|non-blocking] path:line — ...", or "NO FINDINGS", then
 # the time and tokens used. --keep leaves the brief, diff and raw log in a
 # temporary folder and prints its path.
-use v5.44;
-use utf8;
-use open qw(:std :encoding(UTF-8));
-use File::Path qw(remove_tree);
-use File::Temp qw(tempdir);
 use FindBin;
 use lib "$FindBin::RealBin/../lib";
-BEGIN { $ENV{PERL_CARMEL_PATH} = "$FindBin::RealBin/.." }    # agents/, where carmel install ran
-use Carmel::Setup;
-use AgentTools qw(run decode_json help_and_exit);
+use agents qw(run decode_json help_and_exit);
+use File::Path qw(remove_tree);
+use File::Temp qw(tempdir);
 use Getopt::Long qw(GetOptions);
 use IPC::Run3 qw(run3);
 use Path::Tiny qw(path);

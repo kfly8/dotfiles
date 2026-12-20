@@ -13,14 +13,9 @@
 # what the tool printed into the conversation, in characters.
 # With --files, it ranks instead the files that were read by cat, sed, head, tail,
 # nl or Read, so you can see which long documents are read as a whole.
-use v5.44;
-use utf8;
-use open qw(:std :encoding(UTF-8));
 use FindBin;
 use lib "$FindBin::RealBin/../lib";
-BEGIN { $ENV{PERL_CARMEL_PATH} = "$FindBin::RealBin/.." }    # agents/, where carmel install ran
-use Carmel::Setup;
-use AgentTools qw(help_and_exit);
+use agents qw(help_and_exit);
 use Cpanel::JSON::XS ();
 use File::Find;
 use File::Basename qw(basename);

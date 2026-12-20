@@ -3,13 +3,9 @@
 #
 # Usage:
 #   agent-tools
-use v5.44;
-use open qw(:std :encoding(UTF-8));
 use FindBin;
 use lib "$FindBin::RealBin/../lib";
-BEGIN { $ENV{PERL_CARMEL_PATH} = "$FindBin::RealBin/.." }    # agents/, where carmel install ran
-use Carmel::Setup;
-use AgentTools qw(help_and_exit);
+use agents qw(help_and_exit);
 use Path::Tiny qw(path);
 
 help_and_exit() if @ARGV && $ARGV[0] =~ /^(?:-h|--help)$/;

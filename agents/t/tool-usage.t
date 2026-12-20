@@ -1,11 +1,7 @@
-use v5.44;
-use utf8;
 use FindBin;
 use lib "$FindBin::RealBin/../lib";
-BEGIN { $ENV{PERL_CARMEL_PATH} = "$FindBin::RealBin/.." }    # agents/, where carmel install ran
-use Carmel::Setup;
+use agents qw(run_status encode_json);
 use Test2::V0;
-use AgentTools qw(run_status encode_json);
 use File::Temp qw(tempdir);
 use Path::Tiny qw(path);
 

@@ -10,14 +10,9 @@
 #
 # Read the summary first, then only the files you need:
 #   git diff <same args> -- <file>
-use v5.44;
-use utf8;
-use open qw(:std :encoding(UTF-8));
 use FindBin;
 use lib "$FindBin::RealBin/../lib";
-BEGIN { $ENV{PERL_CARMEL_PATH} = "$FindBin::RealBin/.." }    # agents/, where carmel install ran
-use Carmel::Setup;
-use AgentTools qw(run_status help_and_exit);
+use agents qw(run_status help_and_exit);
 
 my $max_hunks = 8;
 if (@ARGV && $ARGV[0] =~ /^(?:-h|--help)$/) { help_and_exit() }

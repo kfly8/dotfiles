@@ -9,14 +9,9 @@
 #
 # --max N caps the lines per failed job (default 60). For the full log of
 # one job, use: gh run view --job <id> --log
-use v5.44;
-use utf8;
-use open qw(:std :encoding(UTF-8));
 use FindBin;
 use lib "$FindBin::RealBin/../lib";
-BEGIN { $ENV{PERL_CARMEL_PATH} = "$FindBin::RealBin/.." }    # agents/, where carmel install ran
-use Carmel::Setup;
-use AgentTools qw(run help_and_exit);
+use agents qw(run help_and_exit);
 
 my ($repo, $max, $is_run, $target) = (undef, 60, 0, undef);
 while (@ARGV) {

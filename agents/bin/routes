@@ -14,14 +14,9 @@
 # loop shows its path as <expression>, and an app mounted inside another is not followed.
 # --uses looks for the key in routeOf('...') and for the path written out in a string, and says which
 # top-level function or component each hit sits in (<- name); a path put together with + is not found.
-use v5.44;
-use utf8;
-use open qw(:std :encoding(UTF-8));
 use FindBin;
 use lib "$FindBin::RealBin/../lib";
-BEGIN { $ENV{PERL_CARMEL_PATH} = "$FindBin::RealBin/.." }    # agents/, where carmel install ran
-use Carmel::Setup;
-use AgentTools qw(help_and_exit run run_status);
+use agents qw(help_and_exit run run_status);
 use Path::Tiny qw(path);
 use Encode qw(decode);
 

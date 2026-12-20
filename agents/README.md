@@ -11,7 +11,7 @@ cpanm Carmel
 cd agents && carmel install
 ```
 
-Shared helpers are in `lib/AgentTools.pm`. After changing a tool or the helpers, run the tests:
+A tool starts with `use FindBin; use lib "$FindBin::RealBin/../lib"; use agents qw(run help_and_exit);`. `lib/agents.pm` turns on the `use v5.44` pragmas, `utf8` and UTF-8 I/O, loads the Carmel-installed modules, and passes the names on to the shared helpers in `lib/AgentTools.pm`. After changing a tool or the helpers, run the tests:
 
 ```sh
 prove agents/t

@@ -14,14 +14,9 @@
 # A test names it when its file (*.test.*, *.spec.*) has the ID in a line. A criterion that begins
 # with 削除 is retired and is not counted. Criteria that need a person's check have no test; this
 # lists them as "no test", it does not judge them.
-use v5.44;
-use utf8;
-use open qw(:std :encoding(UTF-8));
 use FindBin;
 use lib "$FindBin::RealBin/../lib";
-BEGIN { $ENV{PERL_CARMEL_PATH} = "$FindBin::RealBin/.." }    # agents/, where carmel install ran
-use Carmel::Setup;
-use AgentTools qw(help_and_exit run run_status);
+use agents qw(help_and_exit run run_status);
 use Path::Tiny qw(path);
 use Encode qw(decode);
 

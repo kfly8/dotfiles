@@ -1,5 +1,5 @@
 # CPAN modules for the tools in bin/. Install with `carmel install` in this folder;
-# the tools load them through Carmel::Setup. Versions are pinned in cpanfile.snapshot.
+# the tools load them through `use agents` (lib/agents.pm). Versions are pinned in cpanfile.snapshot.
 requires 'Cpanel::JSON::XS';
 requires 'IPC::Run3';
 requires 'Path::Tiny';

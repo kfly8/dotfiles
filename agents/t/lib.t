@@ -1,11 +1,7 @@
-use v5.44;
-use utf8;
 use FindBin;
 use lib "$FindBin::RealBin/../lib";
-BEGIN { $ENV{PERL_CARMEL_PATH} = "$FindBin::RealBin/.." }    # agents/, where carmel install ran
-use Carmel::Setup;
+use agents qw(run run_status json decode_json encode_json);
 use Test2::V0;
-use AgentTools qw(run run_status json decode_json encode_json);
 
 subtest 'run returns stdout as text' => sub {
   is run($^X, '-CO', '-e', 'print "\x{3053}\x{3093}\x{306b}\x{3061}\x{306f}\n"'), "こんにちは\n", 'UTF-8 output is decoded';
