@@ -14,7 +14,8 @@ use v5.44;
 use utf8;
 use open qw(:std :encoding(UTF-8));
 use FindBin;
-use lib "$FindBin::RealBin/../lib", "$FindBin::RealBin/../local/lib/perl5";
+use lib "$FindBin::RealBin/../lib";
+use AgentTools::Local;
 use AgentTools qw(run_status help_and_exit);
 
 my $max_hunks = 8;

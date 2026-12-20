@@ -9,5 +9,6 @@ brew bundle
 # Create symlinks
 sh ./create-links.sh
 
-# CPAN modules for the agent tools (agents/bin). Needs the Perl from mise and cpm.
-cpm install -L agents/local --cpanfile agents/cpanfile
+# CPAN modules for the agent tools (agents/bin), into agents/local/<perl version>.
+# The tools also install them on their first run after a Perl upgrade.
+perl -Iagents/lib -MAgentTools::Local -e 1

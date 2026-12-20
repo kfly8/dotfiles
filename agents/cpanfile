@@ -1,5 +1,5 @@
-# CPAN modules for the tools in bin/. Install with:
-#   cpm install -L agents/local --cpanfile agents/cpanfile
+# CPAN modules for the tools in bin/. lib/AgentTools/Local.pm installs them into
+# local/<perl version>-<arch> on the first run of a tool under a new perl.
 requires 'Cpanel::JSON::XS';
 requires 'IPC::Run3';
 requires 'Path::Tiny';

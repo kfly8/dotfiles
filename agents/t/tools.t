@@ -1,7 +1,8 @@
 use v5.44;
 use utf8;
 use FindBin;
-use lib "$FindBin::RealBin/../lib", "$FindBin::RealBin/../local/lib/perl5";
+use lib "$FindBin::RealBin/../lib";
+use AgentTools::Local;
 use Test2::V0;
 use AgentTools qw(run run_status);
 use File::Temp qw(tempdir);
