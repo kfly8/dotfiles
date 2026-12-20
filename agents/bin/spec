@@ -1,0 +1,203 @@
+#!/usr/bin/env perl
+# summary: Read a feature spec of docs/features/ in parts: the list of features, one feature's sections and acceptance criteria, one criterion with its tests, and what has no test.
+#
+# Usage:
+#   spec                          # every feature: title, criteria, how many have a test, open questions
+#   spec F19                      # one feature: sections with line numbers, and each criterion in one line
+#   spec F19-AC9                  # one criterion in full, with the tests and the docs that name its ID
+#   spec F19 --section 作る範囲   # print one section of the spec (heading contains the word)
+#   spec F50 --criteria 引用      # the criteria that contain a word; `all` lists every one (a feature with
+#                                 # more than 30 criteria lists none until you ask)
+#   spec --gaps [F19]             # criteria without a test, and IDs in tests that no spec defines
+#
+# Run inside the repository. A criterion is a line `- **F19-AC9** text` of docs/features/fNN-*.md.
+# A test names it when its file (*.test.*, *.spec.*) has the ID in a line. A criterion that begins
+# with 削除 is retired and is not counted. Criteria that need a person's check have no test; this
+# lists them as "no test", it does not judge them.
+use v5.44;
+use utf8;
+use open qw(:std :encoding(UTF-8));
+use FindBin;
+use lib "$FindBin::RealBin/../lib";
+BEGIN { $ENV{PERL_CARMEL_PATH} = "$FindBin::RealBin/.." }    # agents/, where carmel install ran
+use Carmel::Setup;
+use AgentTools qw(help_and_exit run run_status);
+use Path::Tiny qw(path);
+use Encode qw(decode);
+
+@ARGV = map { decode('UTF-8', $_) } @ARGV;    # arguments arrive as bytes
+
+my ($gaps, $section, $criteria, @args);
+while (@ARGV) {
+  my $a = shift @ARGV;
+  if    ($a eq '--gaps')    { $gaps = 1 }
+  elsif ($a eq '--section') { $section = shift @ARGV // die "--section needs a word\n" }
+  elsif ($a eq '--criteria') { $criteria = shift @ARGV // die "--criteria needs a word, or all\n" }
+  elsif ($a =~ /^(?:-h|--help)$/) { help_and_exit() }
+  else { push @args, $a }
+}
+
+my $root = do {
+  my ($code, $top) = run_status('git', 'rev-parse', '--show-toplevel');
+  chomp $top;
+  path($code == 0 && length $top ? $top : '.')->realpath;
+};
+
+sub cut ($text, $max) { length $text > $max ? substr($text, 0, $max - 3) . '...' : $text }
+
+# Every feature doc: { id => 'F19', file => 'docs/features/f19-x.md', title, headings => [[line, level, text]], criteria => [...] }.
+sub features () {
+  my @features;
+  my $dir = $root->child('docs/features');
+  return () unless $dir->exists;
+  for my $file (sort { $a->basename cmp $b->basename } grep { $_->basename =~ /^f\d\d-.*\.md$/ } $dir->children) {
+    my ($num) = $file->basename =~ /^f(\d\d)/;
+    my @lines = $file->lines_utf8({ chomp => 1 });
+    my (@headings, @criteria, $current, $in_questions, @questions);
+    for my $i (0 .. $#lines) {
+      my $line = $lines[$i];
+      if ($line =~ /^(#{1,3})\s+(.*)/) {
+        push @headings, [$i + 1, length $1, $2];
+        $in_questions = $2 =~ /^未決事項/ ? 1 : 0;
+        $current = undef;
+        next;
+      }
+      if ($line =~ /^- \*\*(F\d\d-AC\d+)\*\*\s+(.*)/) {
+        my ($id, $text) = ($1, $2);    # copied first: the next match would reset $1 and $2
+        $current = { id => $id, line => $i + 1, text => $text, retired => $text =~ /^削除/ ? 1 : 0 };
+        push @criteria, $current;
+        next;
+      }
+      if ($current && $line =~ /^\s+\S/) { $current->{text} .= ' ' . $line =~ s/^\s+//r; next }
+      $current = undef;
+      push @questions, [$i + 1, $line] if $in_questions && $line =~ /^\s*(?:-|\d+\.)\s+\S/;
+    }
+    push @features, {
+      id => "F$num", file => $file->relative($root)->stringify, title => (($lines[0] // '') =~ s/^#\s*F\d+\s*//r),
+      headings => \@headings, criteria => \@criteria, questions => \@questions, lines => scalar @lines,
+    };
+  }
+  return @features;
+}
+
+# ID => [ [file, line, text], ... ] for the lines of test files that name an ID.
+sub tests () {
+  my $out = run('rg', '--line-number', '--no-heading', '--color', 'never', '--with-filename',
+    '--glob', '*.test.*', '--glob', '*.spec.*', '-e', 'F\d\d-AC\d+', map { $root->child($_)->stringify } grep { $root->child($_)->exists } qw(src components scripts));
+  my %by_id;
+  for my $line (split /\n/, $out) {
+    my ($file, $n, $text) = $line =~ /^(.*?):(\d+):(.*)$/ or next;
+    $file = path($file)->relative($root)->stringify;
+    my %seen;
+    for my $id ($text =~ /\b(F\d\d-AC\d+)\b/g) { push $by_id{$id}->@*, [$file, $n, $text] unless $seen{$id}++ }
+  }
+  return \%by_id;
+}
+
+sub feature_named ($name, @features) {
+  my ($num) = $name =~ /^[Ff]?(\d{1,2})$/ or return undef;
+  my ($feature) = grep { $_->{id} eq sprintf('F%02d', $num) } @features;
+  return $feature;
+}
+
+sub title_of ($text) {
+  $text =~ s/^\s+//;
+  $text =~ s/^(?:test|it)(?:\.\w+)?\(\s*//;
+  return cut($text, 150);
+}
+
+sub files_of ($hits) { my %f = map { $_->[0] => 1 } $hits->@*; return sort keys %f }
+
+sub overview (@features) {
+  my $tests = tests();
+  my ($all, $covered) = (0, 0);
+  for my $f (@features) {
+    my @active = grep { !$_->{retired} } $f->{criteria}->@*;
+    my $with = grep { $tests->{$_->{id}} } @active;
+    ($all, $covered) = ($all + @active, $covered + $with);
+    my $retired = $f->{criteria}->@* - @active;
+    my $open = $f->{questions}->@*;
+    my $note = join '', ($retired ? ", $retired retired" : ''), ($open ? ", $open open questions" : '');
+    printf "%-4s %-44s %3d criteria, %3d with a test%s\n", $f->{id}, cut($f->{title}, 44), scalar @active, $with, $note;
+  }
+  say "\n" . scalar(@features) . " features, $all criteria, $covered with a test. Next: spec F19";
+}
+
+sub one_feature ($f) {
+  my $tests = tests();
+  say "$f->{id} $f->{title}  ($f->{file}, $f->{lines} lines)";
+  say 'Sections (print one with --section <word>):';
+  my @h = $f->{headings}->@*;
+  for my $i (0 .. $#h) {
+    my ($line, $level, $text) = $h[$i]->@*;
+    next if $level == 1;
+    my $end = $i < $#h ? $h[$i + 1][0] - 1 : $f->{lines};
+    printf "  %4d-%-4d %s\n", $line, $end, $text;
+  }
+  my @active = grep { !$_->{retired} } $f->{criteria}->@*;
+  my $retired = $f->{criteria}->@* - @active;
+  my $with = grep { $tests->{$_->{id}} } @active;
+  say "\nAcceptance criteria: " . scalar(@active) . " ($with with a test" . ($retired ? ", $retired retired not listed" : '') . ')';
+  my @shown = @active;
+  if (defined $criteria) { @shown = grep { $criteria eq 'all' || index($_->{text} . $_->{id}, $criteria) >= 0 } @active }
+  elsif (@active > 30) { @shown = (); say "  Too many to list: spec $f->{id} --criteria <word|all>" }
+  for my $c (@shown) {
+    my @files = files_of($tests->{$c->{id}} // []);
+    printf "  %-8s %s  [%s]\n", $c->{id}, cut($c->{text}, 100), @files == 1 ? '1 test file' : @files ? scalar(@files) . ' test files' : 'no test';
+  }
+  say '  (no criterion matches)' if defined $criteria && !@shown;
+  if ($f->{questions}->@*) {
+    say "\nOpen questions:";
+    say '  ' . cut($_->[1] =~ s/^\s+//r, 130) for $f->{questions}->@*;
+  }
+}
+
+sub one_section ($f, $word) {
+  my @h = $f->{headings}->@*;
+  my ($i) = grep { index($h[$_][2], $word) >= 0 } 0 .. $#h;
+  die "$f->{id} has no section with '$word'\n" unless defined $i;
+  my $end = $i < $#h ? $h[$i + 1][0] - 1 : $f->{lines};
+  my @lines = $root->child($f->{file})->lines_utf8;
+  print map { "$_\t$lines[$_ - 1]" } $h[$i][0] .. $end;
+}
+
+sub one_criterion ($id, @features) {
+  my ($f) = grep { $_->{id} eq substr($id, 0, 3) } @features or die "no feature for $id\n";
+  my ($c) = grep { $_->{id} eq $id } $f->{criteria}->@* or die "$f->{file} has no $id\n";
+  say "$id  ($f->{file}:$c->{line})" . ($c->{retired} ? '  [retired]' : '');
+  say $c->{text};
+  my @open = grep { index($_->[1], $id) >= 0 } $f->{questions}->@*;
+  say "\nOpen question names it (do not implement until it is decided): " . cut($open[0][1] =~ s/^\s+//r, 120) if @open;
+  my $tests = tests()->{$id} // [];
+  say "\nTests:" . (@$tests ? '' : ' (none)');
+  for my $t (@$tests) { say "  $t->[0]:$t->[1]  " . title_of($t->[2]) }
+  my $docs = run('rg', '--line-number', '--no-heading', '--color', 'never', '--with-filename', '-F', $id, map { $root->child($_)->stringify } grep { $root->child($_)->exists } qw(docs));
+  my @docs = grep { !m{^\Q$root\E/\Q$f->{file}\E:} } split /\n/, $docs;
+  say "\nOther docs that name it:" . (@docs ? '' : ' (none)');
+  say '  ' . cut($_ =~ s/^\Q$root\E\///r, 150) for @docs[0 .. ($#docs < 5 ? $#docs : 5)];
+}
+
+sub gaps ($only, @features) {
+  my $tests = tests();
+  my %defined;
+  for my $f (@features) { $defined{$_->{id}} = 1 for $f->{criteria}->@* }
+  for my $f (@features) {
+    next if $only && $f->{id} ne $only->{id};
+    my @none = map { $_->{id} } grep { !$_->{retired} && !$tests->{$_->{id}} } $f->{criteria}->@*;
+    next unless @none;
+    say "$f->{id}: " . scalar(@none) . ' without a test: ' . join(' ', map { s/^F\d\d-//r } @none);
+  }
+  my @orphans = sort grep { !$defined{$_} && (!$only || substr($_, 0, 3) eq $only->{id}) } keys $tests->%*;
+  say "\nIn tests but defined in no spec: " . (@orphans ? join(' ', @orphans) : '(none)');
+}
+
+my @features = features();
+unless (@features) { say 'No docs/features/fNN-*.md found. Run inside the repository.'; exit 1 }
+
+if (!@args && !$gaps) { overview(@features) }
+elsif ($gaps) { gaps(@args ? (feature_named($args[0], @features) // die "no feature '$args[0]'\n") : undef, @features) }
+elsif ($args[0] =~ /^F\d\d-AC\d+$/i) { one_criterion(uc $args[0], @features) }
+else {
+  my $f = feature_named($args[0], @features) // die "no feature '$args[0]'. List them with: spec\n";
+  defined $section ? one_section($f, $section) : one_feature($f);
+}
