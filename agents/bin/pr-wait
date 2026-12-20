@@ -1,0 +1,74 @@
+#!/usr/bin/env perl
+# summary: Wait until a PR's CI has finished (and, with --review, the bot has reviewed the head), then print pr-status.
+#
+# Usage:
+#   pr-wait <PR number | URL> [-R owner/repo] [--review] [--reviewer login] [--timeout 45] [--interval 60]
+#   pr-wait 1527              # CI only: checks exist and none is pending
+#   pr-wait 1527 --review     # also wait for pullfrog[bot]'s review of the current head
+#
+# Run it in the background and act on the output when it exits. --timeout and
+# --interval are in minutes and seconds. Exit status: 0 done, 1 timed out (the
+# status is printed either way). The head is re-read on every poll, so a push
+# while waiting restarts the wait for the new head.
+use v5.40;
+use utf8;
+use open qw(:std :encoding(UTF-8));
+use FindBin;
+use JSON::PP;
+
+my ($repo, $reviewer, $pr, $review, $timeout, $interval) = (undef, 'pullfrog[bot]', undef, 0, 45, 60);
+while (@ARGV) {
+  my $a = shift @ARGV;
+  if    ($a eq '-R')         { $repo = shift @ARGV }
+  elsif ($a eq '--reviewer') { $reviewer = shift @ARGV }
+  elsif ($a eq '--review')   { $review = 1 }
+  elsif ($a eq '--timeout')  { $timeout = shift @ARGV }
+  elsif ($a eq '--interval') { $interval = shift @ARGV }
+  elsif ($a =~ /^(?:-h|--help)$/) {
+    open my $self, '<', $0 or die $!;
+    while (<$self>) { last unless /^#/; next if /^#!/; s/^# ?//; print }
+    exit 0;
+  }
+  else { $pr = $a }
+}
+die "usage: pr-wait <PR> [-R owner/repo] [--review] [--timeout min]\n" unless defined $pr;
+if ($pr =~ m{github\.com/([^/]+/[^/]+)/pull/(\d+)}) { ($repo, $pr) = ($1, $2) }
+
+sub run (@cmd) {
+  open my $err, '>&', \*STDERR;
+  open STDERR, '>', '/dev/null';
+  open my $fh, '-|', @cmd or die "$cmd[0]: $!";
+  open STDERR, '>&', $err;
+  local $/;
+  my $out = <$fh> // '';
+  close $fh;
+  return $out;
+}
+sub json (@cmd) {
+  my $out = run(@cmd);
+  return $out =~ /\S/ ? eval { JSON::PP->new->decode($out) } : undef;
+}
+
+$repo //= run('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner') =~ s/\s+//gr;
+die "pr-wait: cannot tell the repository; pass -R\n" unless $repo;
+
+sub done () {
+  my $v = json('gh', 'pr', 'view', $pr, '-R', $repo, '--json', 'headRefOid,state') or return 0;
+  return 1 if $v->{state} ne 'OPEN';
+  my $checks = json('gh', 'pr', 'checks', $pr, '-R', $repo, '--json', 'bucket') // [];
+  return 0 if !@$checks || grep { $_->{bucket} eq 'pending' } @$checks;
+  return 1 unless $review;
+  my $reviews = json('gh', 'api', "repos/$repo/pulls/$pr/reviews?per_page=100") // [];
+  return scalar grep { $_->{user}{login} eq $reviewer && $_->{commit_id} eq $v->{headRefOid} } @$reviews;
+}
+
+my $deadline = time + $timeout * 60;
+my $ok = 0;
+while (1) {
+  last if $ok = done();
+  last if time + $interval > $deadline;
+  sleep $interval;
+}
+say "pr-wait: timed out after $timeout min" unless $ok;
+system("$FindBin::Bin/pr-status", $pr, '-R', $repo, '--reviewer', $reviewer);
+exit($ok ? 0 : 1);

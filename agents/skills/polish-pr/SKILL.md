@@ -78,8 +78,8 @@ Every push invalidates earlier evidence.
 
 ## 3. Mark ready and own the Pullfrog/CI loop
 
-Mark the PR ready (`gh pr ready <pr>`). Wait with the host's wait/monitor tool if
-available; otherwise poll with backoff. Do not narrate unchanged polls.
+Mark the PR ready (`gh pr ready <pr>`). Wait with `~/.agents/bin/pr-wait <pr> --review`
+in the background (CI only: without `--review`); it prints `pr-status` when done. Do not narrate unchanged polls.
 
 For each finding (CI failure, Pullfrog review body, inline thread):
 
