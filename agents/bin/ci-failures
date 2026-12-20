@@ -1,4 +1,4 @@
-#!/usr/bin/env -S mise exec perl@5.44 -- perl
+#!/usr/bin/env perl
 # summary: Print only the failing part of GitHub Actions logs (failed tests, errors) for a PR, a run or a job.
 #
 # Usage:

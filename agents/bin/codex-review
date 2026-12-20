@@ -1,4 +1,4 @@
-#!/usr/bin/env -S mise exec perl@5.44 -- perl
+#!/usr/bin/env perl
 # summary: Review the current branch with Codex (read-only), given the full diff and the change-impact list.
 #
 # Usage:

@@ -1,4 +1,4 @@
-#!/usr/bin/env -S mise exec perl@5.44 -- perl
+#!/usr/bin/env perl
 # summary: Rank the tool calls of recent Claude Code and Codex sessions by output size, to find what to turn into a tool.
 #
 # Usage:

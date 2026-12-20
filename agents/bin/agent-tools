@@ -1,4 +1,4 @@
-#!/usr/bin/env -S mise exec perl@5.44 -- perl
+#!/usr/bin/env perl
 # summary: List the tools in this folder with their one-line summaries. Run `<tool> --help` for usage.
 use v5.44;
 use File::Basename qw(dirname);

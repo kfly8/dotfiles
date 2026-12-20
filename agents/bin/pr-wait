@@ -1,4 +1,4 @@
-#!/usr/bin/env -S mise exec perl@5.44 -- perl
+#!/usr/bin/env perl
 # summary: Wait until a PR's CI has finished (and, with --review, the bot has reviewed the head), then print pr-status.
 #
 # Usage:
