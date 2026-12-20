@@ -2,14 +2,17 @@
 # summary: Rank the tool calls of recent Claude Code and Codex sessions by output size, to find what to turn into a tool.
 #
 # Usage:
-#   tool-usage [--days N] [--top N] [--dir PATH]
+#   tool-usage [--days N] [--top N] [--dir PATH] [--files]
 #   tool-usage                 # sessions of this directory and its sibling worktrees (same prefix), last 7 days
 #   tool-usage --days 30 --top 25
+#   tool-usage --files         # the files read whole (cat, sed, head, tail, nl, Read), by output size
 #
 # Groups calls by tool, and shell calls by their first command (git and gh
 # by their subcommand). Calls of the tools in ~/.agents/bin are counted under
 # their own names, so you can see whether they are used. The output size is
 # what the tool printed into the conversation, in characters.
+# With --files, it ranks instead the files that were read by cat, sed, head, tail,
+# nl or Read, so you can see which long documents are read as a whole.
 use v5.44;
 use utf8;
 use open qw(:std :encoding(UTF-8));
@@ -25,12 +28,13 @@ use Cwd qw(getcwd);
 
 my $JSON = Cpanel::JSON::XS->new->utf8(0);
 
-my ($days, $top, $dir) = (7, 15, getcwd());
+my ($days, $top, $dir, $files_mode) = (7, 15, getcwd());
 while (@ARGV) {
   my $a = shift @ARGV;
   if    ($a eq '--days') { $days = shift @ARGV }
   elsif ($a eq '--top')  { $top = shift @ARGV }
   elsif ($a eq '--dir')  { $dir = shift @ARGV }
+  elsif ($a eq '--files') { $files_mode = 1 }
   elsif ($a =~ /^(?:-h|--help)$/) { help_and_exit() }
   else { die "unknown option: $a\n" }
 }
@@ -45,13 +49,30 @@ sub text_of ($c) {
   return '';
 }
 
-sub label ($name, $input) {
+sub command_of ($input) {
   my $cmd = ref $input eq 'HASH' ? ($input->{command} // $input->{cmd} // '') : '';
   $cmd = join ' ', @$cmd if ref $cmd eq 'ARRAY';
-  return $name unless $cmd ne '' && $name =~ /^(?:Bash|exec_command|shell|local_shell|exec)$/;
-  for my $tool (keys %own) { return "bin/$tool" if $cmd =~ m{(?:^|[\s/;&|(])\Q$tool\E(?:\s|$)} }
   # Codex may wrap the shell command in JavaScript: await eval(load(''))(`cmd`).
   $cmd = $1 if $cmd =~ /^\s*(?:await|text|let|const|store|for)\b/ && $cmd =~ /`([^`]+)`/;
+  return $cmd;
+}
+
+# The file a call reads whole (Read, or cat, sed, head, tail, nl of one file), or undef.
+sub read_target ($name, $input) {
+  return $input->{file_path} if $name eq 'Read' && ref $input eq 'HASH' && defined $input->{file_path};
+  my $cmd = command_of($input);
+  $cmd =~ s/^\s*(?:cd\s+\S+\s*(?:&&|;|\n)\s*)+//;
+  $cmd =~ s/\s+\d?>>?&?\s*\S+//g;    # redirections are not files
+  my @w = split ' ', ($cmd =~ s/\s*(?:\|\||&&|;|\n|\|).*//sr);
+  return undef unless @w && basename($w[0]) =~ /^(?:cat|sed|head|tail|nl)$/;
+  my ($file) = reverse grep { !/^-/ && !/^['"]/ && !/^\d?>/ && m{[/.]} && !/^[\d,\$]+[a-z]?$/ } @w[1 .. $#w];
+  return $file;
+}
+
+sub label ($name, $input) {
+  my $cmd = command_of($input);
+  return $name unless $cmd ne '' && $name =~ /^(?:Bash|exec_command|shell|local_shell|exec)$/;
+  for my $tool (keys %own) { return "bin/$tool" if $cmd =~ m{(?:^|[\s/;&|(])\Q$tool\E(?:\s|$)} }
   $cmd =~ s/^\s*(?:cd\s+\S+\s*(?:&&|;|\n)\s*|[A-Z_]+=\S+\s+)*//;
   my @w = split /\s+/, $cmd;
   my $first = basename($w[0] // '');
@@ -59,8 +80,14 @@ sub label ($name, $input) {
   return $first;
 }
 
-my (%chars, %calls, %sessions);
+my (%chars, %calls, %sessions, %fchars, %fcalls);
 sub add ($kind, $label, $n) { $chars{$kind}{$label} += $n; $calls{$kind}{$label}++ }
+sub add_file ($kind, $name, $input, $n) {
+  my $file = read_target($name, $input) // return;
+  $file =~ s{^\Q$dir\E[^/]*/}{};    # this directory and its sibling worktrees count as one
+  $fchars{$kind}{$file} += $n;
+  $fcalls{$kind}{$file}++;
+}
 
 # Claude Code: one folder per working directory.
 (my $key = $dir) =~ s{[/.]}{-}g;
@@ -80,7 +107,7 @@ for my $file (glob "$ENV{HOME}/.claude/projects/$key*/*.jsonl") {
       elsif (($c->{type} // '') eq 'tool_result') { $out{$c->{tool_use_id}} = length text_of($c->{content}) }
     }
   }
-  add('claude', label(@{ $use{$_} }), $out{$_} // 0) for keys %use;
+  add('claude', label(@{ $use{$_} }), $out{$_} // 0), add_file('claude', @{ $use{$_} }, $out{$_} // 0) for keys %use;
 }
 
 # Codex: sessions whose working directory is this one.
@@ -104,8 +131,24 @@ find({ no_chdir => 1, wanted => sub {
     elsif ($type eq 'custom_tool_call') { $use{$p->{call_id}} = [$p->{name}, { cmd => $p->{input} // '' }] }
     elsif ($type =~ /_output$/) { $out{$p->{call_id}} = length text_of($p->{output}) }
   }
-  add('codex', label(@{ $use{$_} }), $out{$_} // 0) for keys %use;
+  add('codex', label(@{ $use{$_} }), $out{$_} // 0), add_file('codex', @{ $use{$_} }, $out{$_} // 0) for keys %use;
 } }, grep { -d } "$ENV{HOME}/.codex/sessions");
+
+if ($files_mode) {
+  for my $kind (qw(claude codex)) {
+    my ($total, $read) = (0, 0);
+    $total += $_ for values %{ $chars{$kind} // {} };
+    $read += $_ for values %{ $fchars{$kind} // {} };
+    printf "== %s: %d sessions, %.2fM chars of tool output, %.2fM (%.0f%%) from files read whole (last %d days)\n",
+      $kind, $sessions{$kind} // 0, $total / 1e6, $read / 1e6, $total ? 100 * $read / $total : 0, $days;
+    next unless $read;
+    my @rank = sort { $fchars{$kind}{$b} <=> $fchars{$kind}{$a} } keys %{ $fchars{$kind} };
+    for my $f (@rank[0 .. ($#rank < $top - 1 ? $#rank : $top - 1)]) {
+      printf "  %8.0fk %5.1f%% %5d calls  %s\n", $fchars{$kind}{$f} / 1e3, 100 * $fchars{$kind}{$f} / $read, $fcalls{$kind}{$f}, $f;
+    }
+  }
+  exit 0;
+}
 
 for my $kind (qw(claude codex)) {
   my $total = 0;
