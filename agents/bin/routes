@@ -64,10 +64,13 @@ sub file_routes () {
   my $text = $table->slurp_utf8;
   my %module = $text =~ /^import (\w+) from '([^']+)'/mg;
   my @routes;
-  while ($text =~ /\{ method: '(\w+)', path: '([^']+)', handler: (\w+) \}/g) {
-    my ($method, $path, $id) = ($1, $2, $3);
+  # A row is `{ app: 'main', method: 'GET', path: '/x', handler: r0, ... }`, on one line or several.
+  # A row of another app (`@operator`, `@content`) is shown under the name of its app.
+  while ($text =~ /\{\s*(?:app:\s*'(\w+)',\s*)?method:\s*'(\w+)',\s*path:\s*'([^']+)',\s*handler:\s*(\w+)/g) {
+    my ($app, $method, $path, $id) = ($1 // 'main', $2, $3, $4);
     my $file = resolve($table->parent, $module{$id}) // "(missing: $module{$id})";
-    push @routes, { kind => 'file', method => $method, path => $path, file => $file, line => 1, mount => '/' . ((split m{/}, $path)[1] // '') };
+    my $mount = $app eq 'main' ? '/' . ((split m{/}, $path)[1] // '') : "\@$app";
+    push @routes, { kind => 'file', app => $app, method => $method, path => $path, file => $file, line => 1, mount => $mount };
   }
   return @routes;
 }
@@ -139,7 +142,8 @@ sub parse_route ($text) {
 }
 
 sub row ($r) {
-  sprintf '%-6s %-44s %s:%d  [%s]', $r->{method}, $r->{path}, $r->{file}, $r->{line}, $r->{kind};
+  my $host = ($r->{app} // 'main') eq 'main' ? '' : " \@$r->{app}";
+  sprintf '%-6s %-44s %s:%d  [%s%s]', $r->{method}, $r->{path}, $r->{file}, $r->{line}, $r->{kind}, $host;
 }
 
 sub find_route ($text) {
@@ -154,7 +158,7 @@ sub summary (@routes) {
   my (%count, %where);
   for my $r (@routes) {
     $count{$r->{mount}}++;
-    $where{$r->{mount}}{$r->{kind} eq 'file' ? "src/routes$r->{mount}/ (files)" : $r->{file}} = 1;
+    $where{$r->{mount}}{$r->{kind} eq 'file' ? ($r->{mount} =~ m{^@} ? "src/routes/$r->{mount}/ (files)" : "src/routes$r->{mount}/ (files)") : $r->{file}} = 1;
   }
   for my $mount (sort keys %count) {
     my @sources = sort keys $where{$mount}->%*;
@@ -171,7 +175,7 @@ sub summary (@routes) {
 
 # `rg` lines "file:line:text" for a pattern, as a list of [file, line, text].
 sub search ($pattern, @args) {
-  my $out = run('rg', '--line-number', '--no-heading', '--color', 'never', '--with-filename', @args, '-e', $pattern, 'src', 'components');
+  my $out = run('rg', '--line-number', '--no-heading', '--color', 'never', '--with-filename', @args, '-e', $pattern, 'src', 'components', 'public/share.js');
   return map { m/^(.*?):(\d+):(.*)$/ ? [$1, $2, $3] : () } split /\n/, $out;
 }
 
@@ -210,7 +214,7 @@ sub uses ($text) {
   my $call = defined $key ? "routeOf\\(\\s*'" . quotemeta($key) . "'" : "routeOf\\(\\s*'[A-Z]+ " . quotemeta($path) . "'";
   my $written = join '/', map { /^:/ ? "(?:\\\$\\{[^}]*\\}|[^/'\"`?#]+)" : quotemeta($_) } split m{/}, $path, -1;
   my $string = "['\"`]$written(['\"`?#]|\$)";
-  my @skip = ('--glob', '!src/app/route-table.gen.ts', '--glob', '!src/app/route-of.ts', '--glob', '!src/routes/**');
+  my @skip = ('--glob', '!src/app/route-table.gen.ts', '--glob', '!src/routes/**');
   my @calls   = search($call, @skip);
   my @literal = search($string, @skip);
   my $is_test = sub ($h) { $h->[0] =~ /\.(?:test|spec)\./ };
