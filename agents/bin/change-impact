@@ -15,20 +15,12 @@ use open qw(:std :encoding(UTF-8));
 use File::Basename qw(basename dirname);
 use File::Temp qw(tempdir);
 use FindBin;
+use lib "$FindBin::RealBin/../lib", "$FindBin::RealBin/../local/lib/perl5";
+use AgentTools qw(run help_and_exit);
+use Path::Tiny qw(path);
 
-if (@ARGV && $ARGV[0] =~ /^(?:-h|--help)$/) {
-  open my $self, '<', $0 or die $!;
-  while (<$self>) { last unless /^#/; next if /^#!/; s/^# ?//; print }
-  exit 0;
-}
+if (@ARGV && $ARGV[0] =~ /^(?:-h|--help)$/) { help_and_exit() }
 
-sub run (@cmd) {
-  open my $fh, '-|', @cmd or die "cannot run $cmd[0]: $!";
-  local $/;
-  my $out = <$fh> // '';
-  close $fh;
-  return $out;
-}
 sub git (@args) { run('git', @args) }
 
 chomp(my $repo = git('rev-parse', '--show-toplevel'));
@@ -65,10 +57,8 @@ for my $f (@files) {
   next unless length $src;
   my ($ext) = $f =~ /(\.[^.]+)$/;
   my $copy = "$tmp/file$ext";
-  open my $out, '>', $copy or die $!;
-  print $out $src;
-  close $out;
-  my $outline = do { chdir $ts_dir; my $o = run("$FindBin::Bin/outline", $copy); chdir $repo; $o };
+  path($copy)->spew_utf8($src);
+  my $outline = do { chdir $ts_dir; my $o = run("$FindBin::RealBin/outline", $copy); chdir $repo; $o };
   my @touched;
   for (split /\n/, $outline) {
     next unless /^(.*?)\s+\[(\d+)-(\d+)\]$/;

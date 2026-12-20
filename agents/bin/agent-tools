@@ -1,14 +1,20 @@
 #!/usr/bin/env perl
 # summary: List the tools in this folder with their one-line summaries. Run `<tool> --help` for usage.
+#
+# Usage:
+#   agent-tools
 use v5.44;
-use File::Basename qw(dirname);
-use Cwd qw(abs_path);
+use open qw(:std :encoding(UTF-8));
+use FindBin;
+use lib "$FindBin::RealBin/../lib", "$FindBin::RealBin/../local/lib/perl5";
+use AgentTools qw(help_and_exit);
+use Path::Tiny qw(path);
 
-my $dir = dirname(abs_path($0));
-opendir my $dh, $dir or die "$dir: $!";
-for my $name (sort grep { !/^\./ && -f "$dir/$_" && -x _ } readdir $dh) {
-  open my $fh, '<', "$dir/$name" or next;
-  my ($summary) = map { m{^(?:#|//)\s*summary:\s*(.*)} ? $1 : () } <$fh>;
-  printf "%-14s %s\n", $name, $summary // '(no summary line)';
+help_and_exit() if @ARGV && $ARGV[0] =~ /^(?:-h|--help)$/;
+
+my $dir = path($FindBin::RealBin);
+for my $tool (sort { $a->basename cmp $b->basename } grep { -f $_ && -x _ && $_->basename !~ /^\./ } $dir->children) {
+  my ($summary) = map { m{^(?:#|//)\s*summary:\s*(.*)} ? $1 : () } $tool->lines_utf8;
+  printf "%-14s %s\n", $tool->basename, $summary // '(no summary line)';
 }
 say "\nFolder: $dir";

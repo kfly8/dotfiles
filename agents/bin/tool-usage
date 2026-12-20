@@ -13,12 +13,15 @@
 use v5.44;
 use utf8;
 use open qw(:std :encoding(UTF-8));
+use FindBin;
+use lib "$FindBin::RealBin/../lib", "$FindBin::RealBin/../local/lib/perl5";
+use AgentTools qw(help_and_exit);
+use Cpanel::JSON::XS ();
 use File::Find;
 use File::Basename qw(basename);
 use Cwd qw(getcwd);
 
-my $JSON = eval { require Cpanel::JSON::XS; Cpanel::JSON::XS->new->utf8(0) }
-  // do { require JSON::PP; JSON::PP->new->utf8(0) };
+my $JSON = Cpanel::JSON::XS->new->utf8(0);
 
 my ($days, $top, $dir) = (7, 15, getcwd());
 while (@ARGV) {
@@ -26,11 +29,7 @@ while (@ARGV) {
   if    ($a eq '--days') { $days = shift @ARGV }
   elsif ($a eq '--top')  { $top = shift @ARGV }
   elsif ($a eq '--dir')  { $dir = shift @ARGV }
-  elsif ($a =~ /^(?:-h|--help)$/) {
-    open my $self, '<', $0 or die $!;
-    while (<$self>) { last unless /^#/; next if /^#!/; s/^# ?//; print }
-    exit 0;
-  }
+  elsif ($a =~ /^(?:-h|--help)$/) { help_and_exit() }
   else { die "unknown option: $a\n" }
 }
 my $since = time - $days * 86400;

@@ -4,3 +4,6 @@
 # Skills installed by tools (see agents/.skill-lock.json) and synced ones stay local.
 /agents/skills/*
 !/agents/skills/polish-pr/
+
+# CPAN modules for the agents tools (agents/cpanfile).
+/agents/local/

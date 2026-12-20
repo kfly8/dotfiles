@@ -14,7 +14,8 @@ use v5.44;
 use utf8;
 use open qw(:std :encoding(UTF-8));
 use FindBin;
-use JSON::PP;
+use lib "$FindBin::RealBin/../lib", "$FindBin::RealBin/../local/lib/perl5";
+use AgentTools qw(run json help_and_exit);
 
 my ($repo, $reviewer, $pr, $review, $timeout, $interval) = (undef, 'pullfrog[bot]', undef, 0, 45, 60);
 while (@ARGV) {
@@ -24,30 +25,12 @@ while (@ARGV) {
   elsif ($a eq '--review')   { $review = 1 }
   elsif ($a eq '--timeout')  { $timeout = shift @ARGV }
   elsif ($a eq '--interval') { $interval = shift @ARGV }
-  elsif ($a =~ /^(?:-h|--help)$/) {
-    open my $self, '<', $0 or die $!;
-    while (<$self>) { last unless /^#/; next if /^#!/; s/^# ?//; print }
-    exit 0;
-  }
+  elsif ($a =~ /^(?:-h|--help)$/) { help_and_exit() }
   else { $pr = $a }
 }
 die "usage: pr-wait <PR> [-R owner/repo] [--review] [--timeout min]\n" unless defined $pr;
 if ($pr =~ m{github\.com/([^/]+/[^/]+)/pull/(\d+)}) { ($repo, $pr) = ($1, $2) }
 
-sub run (@cmd) {
-  open my $err, '>&', \*STDERR;
-  open STDERR, '>', '/dev/null';
-  open my $fh, '-|', @cmd or die "$cmd[0]: $!";
-  open STDERR, '>&', $err;
-  local $/;
-  my $out = <$fh> // '';
-  close $fh;
-  return $out;
-}
-sub json (@cmd) {
-  my $out = run(@cmd);
-  return $out =~ /\S/ ? eval { JSON::PP->new->decode($out) } : undef;
-}
 
 $repo //= run('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner') =~ s/\s+//gr;
 die "pr-wait: cannot tell the repository; pass -R\n" unless $repo;
@@ -70,5 +53,5 @@ while (1) {
   sleep $interval;
 }
 say "pr-wait: timed out after $timeout min" unless $ok;
-system("$FindBin::Bin/pr-status", $pr, '-R', $repo, '--reviewer', $reviewer);
+system("$FindBin::RealBin/pr-status", $pr, '-R', $repo, '--reviewer', $reviewer);
 exit($ok ? 0 : 1);

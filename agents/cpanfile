@@ -1,0 +1,5 @@
+# CPAN modules for the tools in bin/. Install with:
+#   cpm install -L agents/local --cpanfile agents/cpanfile
+requires 'Cpanel::JSON::XS';
+requires 'IPC::Run3';
+requires 'Path::Tiny';

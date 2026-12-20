@@ -12,6 +12,9 @@
 use v5.44;
 use utf8;
 use open qw(:std :encoding(UTF-8));
+use FindBin;
+use lib "$FindBin::RealBin/../lib", "$FindBin::RealBin/../local/lib/perl5";
+use AgentTools qw(help_and_exit);
 
 my ($per_file, $max_files) = (3, 30);
 my @rg;
@@ -19,11 +22,7 @@ while (@ARGV) {
   my $a = shift @ARGV;
   if    ($a eq '--per-file') { $per_file = shift @ARGV }
   elsif ($a eq '--files')    { $max_files = shift @ARGV }
-  elsif ($a =~ /^(?:-h|--help)$/ && !@rg) {
-    open my $self, '<', $0 or die $!;
-    while (<$self>) { last unless /^#/; next if /^#!/; s/^# ?//; print }
-    exit 0;
-  }
+  elsif ($a =~ /^(?:-h|--help)$/ && !@rg) { help_and_exit() }
   else { push @rg, $a }
 }
 die "usage: rg-brief <pattern> [paths...] [rg options...]\n" unless @rg;

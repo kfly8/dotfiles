@@ -12,41 +12,25 @@
 use v5.44;
 use utf8;
 use open qw(:std :encoding(UTF-8));
-use JSON::PP;
+use FindBin;
+use lib "$FindBin::RealBin/../lib", "$FindBin::RealBin/../local/lib/perl5";
+use AgentTools qw(run json help_and_exit);
 
 my ($repo, $reviewer, $pr) = (undef, 'pullfrog[bot]', undef);
 while (@ARGV) {
   my $a = shift @ARGV;
   if    ($a eq '-R')         { $repo = shift @ARGV }
   elsif ($a eq '--reviewer') { $reviewer = shift @ARGV }
-  elsif ($a =~ /^(?:-h|--help)$/) {
-    open my $self, '<', $0 or die $!;
-    while (<$self>) { last unless /^#/; next if /^#!/; s/^# ?//; print }
-    exit 0;
-  }
+  elsif ($a =~ /^(?:-h|--help)$/) { help_and_exit() }
   else { $pr = $a }
 }
 die "usage: pr-status <PR> [-R owner/repo] [--reviewer login]\n" unless defined $pr;
 if ($pr =~ m{github\.com/([^/]+/[^/]+)/pull/(\d+)}) { ($repo, $pr) = ($1, $2) }
 
-sub run (@cmd) {
-  open my $err, '>&', \*STDERR;
-  open STDERR, '>', '/dev/null';
-  open my $fh, '-|', @cmd or die "$cmd[0]: $!";
-  open STDERR, '>&', $err;
-  local $/;
-  my $out = <$fh> // '';
-  close $fh;
-  return $out;
-}
-sub json (@cmd) {
-  my $out = run(@cmd);
-  return $out =~ /\S/ ? JSON::PP->new->decode($out) : undef;
-}
 
-$repo //= run('sh', '-c', 'gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null') =~ s/\s+//gr;
-my $v = json('sh', '-c', join ' ', 'gh pr view', quotemeta($pr), '-R', quotemeta($repo),
-  '--json number,title,state,isDraft,headRefOid,headRefName,baseRefName,mergeable,mergeStateStatus,url 2>/dev/null')
+$repo //= run('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner') =~ s/\s+//gr;
+my $v = json('gh', 'pr', 'view', $pr, '-R', $repo,
+  '--json', 'number,title,state,isDraft,headRefOid,headRefName,baseRefName,mergeable,mergeStateStatus,url')
   or die "pr-status: cannot read PR $pr in $repo\n";
 my $head = $v->{headRefOid};
 say "#$v->{number} $v->{title}";
@@ -54,8 +38,7 @@ say "  $v->{state}" . ($v->{isDraft} ? ' (draft)' : '') . "  $v->{headRefName} -
   . substr($head, 0, 8) . "  $v->{mergeable} $v->{mergeStateStatus}";
 
 # CI: counts per bucket, names of the ones that need attention.
-my $checks = json('sh', '-c', join ' ', 'gh pr checks', quotemeta($pr), '-R', quotemeta($repo),
-  '--json name,bucket 2>/dev/null') // [];
+my $checks = json('gh', 'pr', 'checks', $pr, '-R', $repo, '--json', 'name,bucket') // [];
 my %by;
 push $by{$_->{bucket}}->@*, $_->{name} for @$checks;
 say '  CI: ' . (join(' ', map { "$_=" . scalar $by{$_}->@* } sort keys %by) || 'no checks');

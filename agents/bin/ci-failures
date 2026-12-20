@@ -12,6 +12,9 @@
 use v5.44;
 use utf8;
 use open qw(:std :encoding(UTF-8));
+use FindBin;
+use lib "$FindBin::RealBin/../lib", "$FindBin::RealBin/../local/lib/perl5";
+use AgentTools qw(run help_and_exit);
 
 my ($repo, $max, $is_run, $target) = (undef, 60, 0, undef);
 while (@ARGV) {
@@ -19,40 +22,18 @@ while (@ARGV) {
   if    ($a eq '-R')                   { $repo = shift @ARGV }
   elsif ($a eq '--max')                { $max = shift @ARGV }
   elsif ($a eq '--run')                { $is_run = 1 }
-  elsif ($a =~ /^(?:-h|--help)$/) {
-    open my $self, '<', $0 or die $!;
-    while (<$self>) { last unless /^#/; next if /^#!/; s/^# ?//; print }
-    exit 0;
-  }
+  elsif ($a =~ /^(?:-h|--help)$/) { help_and_exit() }
   else { $target = $a }
 }
 die "usage: ci-failures <PR | run URL | job URL | run id> [-R owner/repo] [--max N]\n"
   unless defined $target;
 
-sub gh (@args) {
-  open my $err, '>&', \*STDERR;
-  open STDERR, '>', '/dev/null';
-  open my $fh, '-|:encoding(UTF-8)', 'gh', @args, ($repo ? ('-R', $repo) : ()) or die "gh: $!";
-  open STDERR, '>&', $err;
-  local $/;
-  my $out = <$fh> // '';
-  close $fh;
-  return $out;
-}
+sub gh (@args) { run('gh', @args, ($repo ? ('-R', $repo) : ())) }
 
-sub gh_api ($path) {
-  open my $err, '>&', \*STDERR;
-  open STDERR, '>', '/dev/null';
-  open my $fh, '-|:encoding(UTF-8)', 'gh', 'api', '--allow-escape-sequences', $path or die "gh: $!";
-  open STDERR, '>&', $err;
-  local $/;
-  my $out = <$fh> // '';
-  close $fh;
-  return $out;
-}
+sub gh_api ($path) { run('gh', 'api', '--allow-escape-sequences', $path) }
 
 $repo //= do {
-  my $r = `gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null`;
+  my $r = run('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner');
   chomp $r;
   $r;
 };

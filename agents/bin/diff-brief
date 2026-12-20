@@ -13,20 +13,17 @@
 use v5.44;
 use utf8;
 use open qw(:std :encoding(UTF-8));
+use FindBin;
+use lib "$FindBin::RealBin/../lib", "$FindBin::RealBin/../local/lib/perl5";
+use AgentTools qw(run_status help_and_exit);
 
 my $max_hunks = 8;
-if (@ARGV && $ARGV[0] =~ /^(?:-h|--help)$/) {
-  open my $self, '<', $0 or die $!;
-  while (<$self>) { last unless /^#/; next if /^#!/; s/^# ?//; print }
-  exit 0;
-}
+if (@ARGV && $ARGV[0] =~ /^(?:-h|--help)$/) { help_and_exit() }
 if (@ARGV >= 2 && $ARGV[0] eq '--hunks') { (undef, $max_hunks) = splice @ARGV, 0, 2 }
 
 sub git (@args) {
-  open my $fh, '-|:encoding(UTF-8)', 'git', @args or die "git: $!";
-  local $/;
-  my $out = <$fh> // '';
-  close $fh or die "git @args failed\n";
+  my ($code, $out, $err) = run_status('git', @args);
+  die "git @args failed: $err" if $code;
   return $out;
 }
 
