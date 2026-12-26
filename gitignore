@@ -67,3 +67,6 @@ work/
 .playwright-mcp/
 .worktrees/
 .visualizations/
+
+# Claude Code doctor のバックアップ
+.claude/settings.local.json.bak*
