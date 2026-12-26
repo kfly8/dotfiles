@@ -6,7 +6,8 @@ use File::Temp qw(tempdir);
 use Path::Tiny qw(path);
 
 my $bin = path("$FindBin::RealBin/../bin")->realpath;
-my @perl_tools = grep { (path("$bin/$_")->lines({ count => 1 }))[0] =~ /perl/ }
+# gh stands in for the real one: its --help is that of gh.
+my @perl_tools = grep { $_ ne 'gh' && (path("$bin/$_")->lines({ count => 1 }))[0] =~ /perl/ }
   map { $_->basename } grep { -x $_ && -f $_ } $bin->children;
 
 # Runs a tool with the perl that runs the tests, not the one first on PATH.

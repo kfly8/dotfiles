@@ -1,0 +1,59 @@
+#!/usr/bin/perl
+# summary: gh without the 7-line `gh event listen` hint it prints on stderr for agents.
+#
+# Usage:
+#   gh ...   # the same as the real gh: zshrc puts this folder first in PATH
+#
+# gh adds the hint when CLAUDECODE, AI_AGENT, CODEX_* and the like are set, and has no
+# setting to turn it off (cli/cli#15113): remove this file once it has one. Unsetting the
+# variables would also hide from GitHub that an agent is calling, so only the hint is
+# removed. Arguments, stdin, stdout, the exit status and the rest of stderr are those of
+# gh. With a terminal as stderr, gh runs as is.
+#
+# Unlike the other tools, this one uses the Perl of the system and nothing else: gh has to
+# keep working when Carmel, or the Perl selected by a directory, does not.
+use strict;
+use warnings;
+
+# The first gh in PATH which is not this file.
+my $self = join ':', (stat $0)[0, 1];
+my ($gh) = grep { -x && join(':', (stat _)[0, 1]) ne $self } map { ($_ || '.') . '/gh' } split /:/, $ENV{PATH};
+
+unless (defined $gh) {
+  warn "gh: command not found\n";
+  exit 127;
+}
+
+exec { $gh } $gh, @ARGV if -t STDERR;
+
+pipe my $errors, my $writer or die "gh: pipe: $!\n";
+my $pid = fork // die "gh: fork: $!\n";
+
+unless ($pid) {
+  close $errors;
+  open STDERR, '>&', $writer or die "gh: dup: $!\n";
+  exec { $gh } $gh, @ARGV or die "gh: $gh: $!\n";
+}
+
+close $writer;
+
+# When the caller stops this process, gh has to stop too.
+for my $signal (qw(HUP INT TERM)) {
+  $SIG{$signal} = sub { kill $signal => $pid };
+}
+
+# The hint starts with "hint: ...", and its other lines are indented.
+my $in_hint;
+while (my $line = <$errors>) {
+  if ($line =~ /^hint: if you need to wait for /) {
+    $in_hint = 1;
+    next;
+  }
+  next if $in_hint && $line =~ /^(?:    |  - )/;
+
+  $in_hint = 0;
+  print STDERR $line;
+}
+
+waitpid $pid, 0;
+exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
