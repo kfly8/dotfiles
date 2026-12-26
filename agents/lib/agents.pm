@@ -9,6 +9,20 @@ package agents;
 # and builtin bundles), plus `use utf8` and UTF-8 on STDIN/STDOUT/STDERR and
 # new file handles. It also points Carmel at agents/ and loads the CPAN
 # modules `carmel install` put there, so a missing install stops the tool here.
+#
+# A directory can select an older perl (mise.toml). The tool then starts again
+# with the 5.44 that mise has, so it works wherever it is called from.
+BEGIN {
+  if ($] < 5.044 && $0 ne '-e' && !$ENV{AGENTS_PERL_RESTARTED}) {
+    chomp(my $dir = `mise where perl\@5.44 2>/dev/null` // '');
+    my ($perl) = grep { -x } glob "$dir/bin/perl $dir/*/bin/perl";
+    if ($dir && $perl) {
+      local $ENV{AGENTS_PERL_RESTARTED} = 1;
+      exec { $perl } $perl, $0, @ARGV;
+    }
+  }
+  delete $ENV{AGENTS_PERL_RESTARTED};
+}
 use v5.44;
 use File::Basename ();
 use File::Spec ();
