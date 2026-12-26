@@ -1,0 +1,77 @@
+#!/usr/bin/env perl
+# summary: Wait until the GitHub Actions runs of a commit have finished, then print the result of each job.
+#
+# Usage:
+#   ci-wait [commit | branch | tag] [-R owner/repo] [--timeout 45] [--interval 15] [--appear 90]
+#   ci-wait                       # HEAD of the current repository, right after a push
+#   ci-wait main -R o/r           # the last commit of a branch, read from GitHub
+#
+# For a pull request, use pr-wait. Run it in the background and act on the output
+# when it exits. --timeout is in minutes, --interval and --appear in seconds: the
+# runs of a push take a moment to exist, --appear is how long to wait for the first.
+# Exit status: 0 everything passed, 1 something failed, 2 timed out or no run.
+use FindBin;
+use lib "$FindBin::RealBin/../lib";
+use agents qw(run json help_and_exit);
+
+my ($ref, $repo, $timeout, $interval, $appear) = (undef, undef, 45, 15, 90);
+while (@ARGV) {
+  my $a = shift @ARGV;
+  if    ($a eq '-R')         { $repo = shift @ARGV }
+  elsif ($a eq '--timeout')  { $timeout = shift @ARGV }
+  elsif ($a eq '--interval') { $interval = shift @ARGV }
+  elsif ($a eq '--appear')   { $appear = shift @ARGV }
+  elsif ($a =~ /^(?:-h|--help)$/) { help_and_exit() }
+  elsif ($a =~ /^-/ || defined $ref) { die "ci-wait: unexpected argument '$a' (see --help)\n" }
+  else { $ref = $a }
+}
+
+# With -R, the current directory may be another repository: ask GitHub.
+my $sha = $repo ? '' : run('git', 'rev-parse', '--verify', '--quiet', ($ref // 'HEAD') . '^{commit}');
+$repo //= run('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner') =~ s/\s+//gr;
+die "ci-wait: cannot tell the repository; pass -R\n" unless $repo;
+$sha ||= (json('gh', 'api', "repos/$repo/commits/" . ($ref // 'HEAD')) // {})->{sha} // '';
+$sha =~ s/\s+//g;
+die "ci-wait: no commit '" . ($ref // 'HEAD') . "' in $repo\n" unless $sha =~ /^[0-9a-f]{40}$/;
+my $name = "$repo\@" . substr $sha, 0, 7;
+
+# undef when GitHub did not answer: not the same as no run at all.
+sub runs () {
+  my $v = json('gh', 'api', "repos/$repo/actions/runs?head_sha=$sha&per_page=100") // {};
+  return $v->{workflow_runs};
+}
+
+my $start = time;
+my ($runs, $is_done) = ([], 0);
+while (1) {
+  my $now = runs();
+  $runs = $now if $now;
+  $is_done = $now && @$now && !grep { $_->{status} ne 'completed' } @$now;
+  last if $is_done;
+  my $limit = @$runs ? $timeout * 60 : $appear;
+  last if time - $start + $interval > $limit;
+  sleep $interval;
+}
+unless (@$runs) {
+  say "$name: no run (is the commit pushed?)";
+  exit 2;
+}
+
+my %is_ok = map { $_ => 1 } qw(success skipped neutral);
+my $failed = 0;
+for my $run (sort { $a->{name} cmp $b->{name} || $a->{id} <=> $b->{id} } @$runs) {
+  my $result = $run->{conclusion} // $run->{status};
+  my $is_bad = $run->{status} eq 'completed' && !$is_ok{$result};
+  $failed++ if $is_bad;
+
+  my %jobs;
+  my $jobs = json('gh', 'api', "repos/$repo/actions/runs/$run->{id}/jobs?per_page=100") // {};
+  push $jobs{ $_->{conclusion} // $_->{status} }->@*, $_->{name} for ($jobs->{jobs} // [])->@*;
+  my @groups = map { "$_: " . join(', ', sort $jobs{$_}->@*) }
+    sort { ($is_ok{$a} // 0) <=> ($is_ok{$b} // 0) || $b cmp $a } keys %jobs;
+  say "$result  $run->{name} ($run->{event})  ", join('; ', @groups);
+  say "  ci-failures --run $run->{id} -R $repo" if $is_bad;
+}
+say "$name: ", $is_done ? '' : "timed out after $timeout min, ",
+  $failed ? "$failed of " . @$runs . ' runs failed' : $is_done ? 'all ' . @$runs . ' runs passed' : 'nothing failed so far';
+exit($failed ? 1 : $is_done ? 0 : 2);
