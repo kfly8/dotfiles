@@ -2,19 +2,28 @@
 # summary: Wait until a PR's CI has finished (and, with --review, the bot has reviewed the head), then print pr-status.
 #
 # Usage:
-#   pr-wait <PR number | URL> [-R owner/repo] [--review] [--reviewer login] [--timeout 45] [--interval 60]
+#   pr-wait <PR number | URL> [-R owner/repo] [--review] [--reviewer login] [--timeout 45]
+#     [--interval 60] [--heartbeat 300] [--no-events]
 #   pr-wait 1527              # CI only: checks exist and none is pending
 #   pr-wait 1527 --review     # also wait for pullfrog[bot]'s review of the current head
 #
-# Run it in the background and act on the output when it exits. --timeout and
-# --interval are in minutes and seconds. Exit status: 0 done, 1 timed out (the
-# status is printed either way). The head is re-read on every poll, so a push
-# while waiting restarts the wait for the new head.
+# Run it in the background and act on the output when it exits. --timeout is in
+# minutes, --interval and --heartbeat in seconds. Exit status: 0 done, 1 timed out
+# (the status is printed either way). The head is re-read after every wake-up, so a
+# push while waiting restarts the wait for the new head.
+#
+# It sleeps on `gh event listen` (a review, a check suite, the state or the head of
+# the PR changed) and reads the PR again after each event, and at least every
+# --heartbeat seconds, because events that happen while the stream is down are lost.
+# Where events are not available (an account without the preview, GitHub Enterprise,
+# --no-events), it polls every --interval seconds instead.
 use FindBin;
 use lib "$FindBin::RealBin/../lib";
 use agents qw(run json help_and_exit);
+use IPC::Open3 qw(open3);
+use IO::Select;
 
-my ($repo, $reviewer, $pr, $review, $timeout, $interval) = (undef, 'pullfrog[bot]', undef, 0, 45, 60);
+my ($repo, $reviewer, $pr, $review, $timeout, $interval, $heartbeat, $events) = (undef, 'pullfrog[bot]', undef, 0, 45, 60, 300, 1);
 while (@ARGV) {
   my $a = shift @ARGV;
   if    ($a eq '-R')         { $repo = shift @ARGV }
@@ -22,6 +31,8 @@ while (@ARGV) {
   elsif ($a eq '--review')   { $review = 1 }
   elsif ($a eq '--timeout')  { $timeout = shift @ARGV }
   elsif ($a eq '--interval') { $interval = shift @ARGV }
+  elsif ($a eq '--heartbeat') { $heartbeat = shift @ARGV }
+  elsif ($a eq '--no-events') { $events = 0 }
   elsif ($a =~ /^(?:-h|--help)$/) { help_and_exit() }
   else { $pr = $a }
 }
@@ -42,12 +53,65 @@ sub done () {
   return scalar grep { $_->{user}{login} eq $reviewer && $_->{commit_id} eq $v->{headRefOid} } @$reviews;
 }
 
+# A `gh event listen` that is running: its pid, its output and what it printed so far.
+my @types = map { "com.github.pull_request.$_.v1" } qw(review.submitted state.changed head.changed check_suite.status.changed);
+
+# Reads until the output matches $re. Returns 'match', 'eof' or 'timeout'.
+sub pull ($l, $seconds, $re) {
+  my $select = IO::Select->new($l->{out});
+  my $end = time + $seconds;
+  while ($l->{buf} !~ $re) {
+    my $left = $end - time;
+    return 'timeout' if $left <= 0 || !$select->can_read($left);
+    return 'eof' unless sysread($l->{out}, my $chunk, 4096);
+    $l->{buf} .= $chunk;
+  }
+  return 'match';
+}
+
+# Ends the listener and returns its exit status, or undef when it was stopped here.
+sub stop ($l) {
+  kill 'TERM', $l->{pid} unless $l->{eof};
+  close $l->{out};
+  waitpid $l->{pid}, 0;
+  return $l->{eof} ? $? >> 8 : undef;
+}
+
+# Starts listening, and returns once the stream is attached: from then on a change
+# is reported, so the state read next cannot miss one. undef when it is not available.
+sub attach () {
+  my $l = { buf => '' };
+  $l->{pid} = open3(my $in, $l->{out}, undef, 'gh', 'event', 'listen', '--resource', "https://github.com/$repo/pull/$pr",
+    '--event', join(',', @types), '--timeout', "${heartbeat}s", '--jq', '.type');
+  close $in;
+  binmode $l->{out}, ':raw';
+  my $got = pull($l, 20, qr/Listening for events/);
+  return $l if $got eq 'match';
+  $l->{eof} = $got eq 'eof';
+  stop($l);
+  my ($why) = grep { /\S/ } split /\n/, $l->{buf};
+  warn "pr-wait: gh event listen is not available (" . ($why // 'no answer') . "); polling every $interval s\n";
+  return undef;
+}
+
+# Waits for an event, the heartbeat or $seconds, whichever comes first.
+sub wait_event ($l, $seconds) {
+  my $got = pull($l, $seconds < $heartbeat + 10 ? $seconds : $heartbeat + 10, qr/^com\.github\./m);
+  $l->{eof} = $got eq 'eof';
+  my $status = stop($l);
+  # 8 is the end of --timeout. Any other end without an event is a broken stream.
+  $events = 0 if $got eq 'eof' && $status != 0 && $status != 8;
+}
+
 my $deadline = time + $timeout * 60;
 my $ok = 0;
 while (1) {
-  last if $ok = done();
-  last if time + $interval > $deadline;
-  sleep $interval;
+  my $l = $events ? attach() : undef;
+  $events = 0 unless $l;
+  # Read after attaching: what happened before is not delivered.
+  if ($ok = done()) { stop($l) if $l; last }
+  if ($l ? time >= $deadline : time + $interval > $deadline) { stop($l) if $l; last }
+  if ($l) { wait_event($l, $deadline - time) } else { sleep $interval }
 }
 say "pr-wait: timed out after $timeout min" unless $ok;
 system("$FindBin::RealBin/pr-status", $pr, '-R', $repo, '--reviewer', $reviewer);
