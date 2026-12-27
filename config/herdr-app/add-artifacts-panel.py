@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Show the artifacts mod as a panel on the right of the Herdr app.
+"""Show the artifacts and the summaries of the threads in the Herdr app.
 
 The layouts Herdr ships are read only, so "main" is cloned to "main-artifacts"
-and the panel is added to the clone. A clone does not receive the changes Herdr
-makes to "main"; `herdr-app do layout.switch --name main` goes back.
+and two panels are added to the clone: the artifacts on the right, the summaries
+at the bottom of the sidebar. A clone does not receive the changes Herdr makes to
+"main"; `herdr-app do layout.switch --name main` goes back.
 
 The app has to be running. Running this again changes nothing.
 """
@@ -14,7 +15,8 @@ import subprocess
 from pathlib import Path
 
 LAYOUT = "main-artifacts"
-PANEL = "artifacts-panel"
+ARTIFACTS = "artifacts-panel"
+THREADS = "threads-panel"
 
 home = Path(os.environ.get("HERDR_APP_HOME", "~/.config/herdr-app")).expanduser()
 path = home / "layouts" / f"{LAYOUT}.json"
@@ -35,29 +37,45 @@ if not path.exists():
     subprocess.run(["herdr-app", "do", "layout.clone", args], check=True)
 
 layout = json.loads(path.read_text())
-if not find(layout, PANEL):
-    find(layout, "sheet")["children"].append(
+sheet = find(layout, "sheet")
+lists = find(layout, "sidebar-lists")
+if not find(lists, THREADS) or not find(sheet, ARTIFACTS):
+    # Take out what an earlier version of this script added, then add it again.
+    sheet["children"] = [c for c in sheet["children"] if c.get("id") != ARTIFACTS]
+    lists["children"] = [c for c in lists["children"] if c.get("id") != THREADS]
+    sheet["children"].append(
+        # A column, as only rows, columns and stacks can have corners.
         {
-            # A column, as only rows, columns and stacks can have corners.
-            "id": PANEL,
+            "id": ARTIFACTS,
             "type": "column",
-            "size": {"px": 340},
-            "min": 260,
-            "max": 640,
+            "size": {"px": 420},
+            "min": 280,
+            "max": 720,
             "children": [
                 {
-                    "id": f"{PANEL}-body",
+                    "id": f"{ARTIFACTS}-body",
                     "type": "block",
                     "content": {"mod": "artifacts", "props": {"part": "panel"}},
                 }
             ],
         }
     )
-    # Make the panel follow the "Pane gaps" option like the Files panel does.
+    lists["children"].append(
+        {
+            "id": THREADS,
+            "type": "block",
+            "size": {"weight": 1.2},
+            "min": 90,
+            "content": {"mod": "threads"},
+        }
+    )
+    # Make the artifacts follow the "Pane gaps" option like the Files panel does.
     for option in layout.get("options", {}).values():
         for patch in option.get("set", {}).values():
+            for added in (ARTIFACTS, THREADS, "artifacts-list"):
+                patch.pop(added, None)
             if "panel" in patch:
-                patch[PANEL] = dict(patch["panel"])
+                patch[ARTIFACTS] = dict(patch["panel"])
     layout["title"] = "Herdr + Artifacts"
     path.write_text(json.dumps(layout, ensure_ascii=False, indent=2) + "\n")
 

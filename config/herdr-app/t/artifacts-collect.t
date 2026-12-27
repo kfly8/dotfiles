@@ -99,4 +99,20 @@ is_deeply $item->{confirmed}, ['色 → 青'], 'what was decided is listed';
 is_deeply $item->{threads}, [ { id => 's1', title => '色を決める' } ], 'the publishing thread';
 ok -f $item->{page}, 'the page is kept for the preview';
 
+my @lines = (
+    { type => 'system', subtype => 'away_summary', sessionId => 's1', timestamp => '2026-01-04T00:00:00Z',
+      content => '目的は色決めです。 (turn off recaps in /config)' },
+    { type => 'last-prompt', sessionId => 's1', lastPrompt => "> 色は青\n次は **形** を" },
+);
+append(@lines);
+items();
+my $thread = do {
+    open my $fh, '<:raw', "$dir/state.json" or die $!;
+    local $/;
+    $json->decode(<$fh>)->{threads}{s1};
+};
+is $thread->{recap}, '目的は色決めです。', 'the recap, without the hint';
+is $thread->{prompt}, '次は 形 を', 'the instruction after the recap, without the quote';
+ok $thread->{prompted}, 'which the recap does not know yet';
+
 done_testing;
