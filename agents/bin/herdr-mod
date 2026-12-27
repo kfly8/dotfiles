@@ -1,0 +1,80 @@
+#!/usr/bin/env perl
+# summary: Check Herdr app mods, make the app load them again, and take a screenshot.
+#
+# Usage:
+#   herdr-mod <mod name | mod folder>... [--shot file.png | --no-shot] [--wait 5]
+#   herdr-mod threads artifacts
+#   herdr-mod config/herdr-app/mods/threads   # links it into the app when it is new
+#
+# The app does not notice edits behind a symlinked mod folder, so the link is made
+# again. A mod which lives in the app home itself is only checked: the app reloads
+# it on its own. After --wait seconds the errors of the app are printed, and the
+# window is saved to --shot (a temporary file unless given).
+# Exit status: 0 loaded, 1 a check failed or the app reports errors.
+use FindBin;
+use lib "$FindBin::RealBin/../lib";
+use agents qw(run_status json encode_json help_and_exit);
+use Cwd qw(abs_path);
+use Encode qw(decode_utf8);
+use File::Temp qw(tempfile);
+
+my ($wait, $shot, $take, @mods) = (5, undef, 1);
+while (@ARGV) {
+  my $a = shift @ARGV;
+  if    ($a eq '--wait')          { $wait = shift @ARGV }
+  elsif ($a eq '--shot')          { $shot = shift @ARGV }
+  elsif ($a eq '--no-shot')       { $take = 0 }
+  elsif ($a =~ /^(?:-h|--help)$/) { help_and_exit() }
+  elsif ($a =~ /^-/)              { die "unknown option: $a\n" }
+  else                            { push @mods, decode_utf8($a) }
+}
+die "usage: herdr-mod <mod name | mod folder>... [--shot file.png | --no-shot] [--wait 5]\n" unless @mods;
+
+my $home = ($ENV{HERDR_APP_HOME} || "$ENV{HOME}/.config/herdr-app") . '/mods';
+
+# Every mod is checked before any link changes.
+my @links;
+for my $mod (@mods) {
+  my $folder = $mod =~ m{/} || -f "$mod/mod.json" ? $mod : "$home/$mod";
+  die "$mod: no mod.json in $folder\n" unless -f "$folder/mod.json";
+  my $real = abs_path($folder);
+  # A name is that of the entry in the app home, a folder gives its own.
+  my ($name) = ($folder eq "$home/$mod" ? $mod : $real) =~ m{([^/]+)$};
+  my $entry = "$home/$name";
+
+  my ($code, $out, $err) = run_status('herdr-app', 'check', $real);
+  die "check failed: $name\n$out$err" if $code;
+  say "check passed: $name";
+
+  if (-l $entry) {
+    die "$name: $entry points to ${\ readlink $entry}, not to $real\n" unless (abs_path($entry) // '') eq $real;
+    push @links, [$name, $real, $entry];
+  }
+  elsif (!-e $entry) {
+    push @links, [$name, $real, $entry];
+  }
+  else {
+    die "$name: $entry is another folder than $real\n" unless abs_path($entry) eq $real;
+  }
+}
+
+for (@links) {
+  my ($name, $real, $entry) = @$_;
+  my ($code, undef, $err) = run_status('ln', '-sfn', $real, $entry);
+  die "ln $entry: $err" if $code;
+  say "linked: $name";
+}
+
+sleep $wait if $wait;
+my $status = json('herdr-app', 'status') or die "herdr-app status failed: is the app running?\n";
+my @errors = ($status->{errors} // [])->@*;
+say @errors ? 'errors:' : 'errors: none';
+say '  ', ref $_ ? encode_json($_) : $_ for @errors;
+
+if ($take) {
+  $shot //= (tempfile('herdr-mod-XXXXXX', SUFFIX => '.png', TMPDIR => 1))[1];
+  my ($code, $out, $err) = run_status('herdr-app', 'shot', $shot);
+  die "shot failed: $out$err" if $code;
+  say "shot: $shot";
+}
+exit(@errors ? 1 : 0);
