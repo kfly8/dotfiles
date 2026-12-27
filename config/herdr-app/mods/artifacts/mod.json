@@ -1,0 +1,9 @@
+{
+  "place": "none",
+  "title": "Artifacts",
+  "overlay": { "width": 960, "height": 0.9 },
+  "palette": [
+    { "title": "Artifacts", "command": "mod.open", "args": { "name": "artifacts" }, "words": "artifact claude confirm 確認" },
+    { "title": "Artifacts パネルの表示を切り替える", "command": "layout.toggle", "args": { "id": "artifacts-panel" }, "words": "artifact claude confirm 確認" }
+  ]
+}

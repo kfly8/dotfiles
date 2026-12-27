@@ -1,0 +1,4 @@
+# Written into each mod folder by the Herdr app
+mods/*/gpui-kit.d.ts
+mods/*/herdr.d.ts
+mods/*/jsconfig.json

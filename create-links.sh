@@ -50,6 +50,10 @@ create_symlink "$PWD/config/git-wo"         "$HOME/.config/git-wo"
 
 create_symlink "$PWD/agents"          "$HOME/.agents"
 
+# Link each mod by itself: the rest of mods/ belongs to the Herdr app
+mkdir -p $HOME/.config/herdr-app/mods
+create_symlink "$PWD/config/herdr-app/mods/artifacts" "$HOME/.config/herdr-app/mods/artifacts"
+
 mkdir -p $HOME/.claude
 create_symlink "../.agents/AGENTS.md" "$HOME/.claude/CLAUDE.md"
 create_symlink "../.agents/skills"    "$HOME/.claude/skills"
