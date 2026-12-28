@@ -13,10 +13,6 @@
 #   2. headings which ask for a decision
 #   3. a title which asks for a decision
 #
-# What a thread is up to is not summarized here, which would cost tokens: Claude
-# Code writes a recap ("away_summary") into the transcript by itself. It is
-# listed with what was said after it.
-#
 # The pages are copied next to the state file, so that they can still be
 # previewed after the files they were published from are gone.
 use strict;
@@ -24,18 +20,21 @@ use warnings;
 use utf8;
 
 use Encode qw(decode encode);
+use Fcntl qw(LOCK_EX);
 use File::Basename qw(basename dirname);
 use File::Find qw(find);
 use File::Path qw(make_path remove_tree);
-use JSON::PP ();
+use FindBin;
+# The mod folder is a symlink into the repository, where lib/ is.
+use lib "$FindBin::RealBin/../../lib";
+use ClaudeSessions qw($json live_sessions);
 
 my $PROJECTS = $ENV{HERDR_ARTIFACTS_PROJECTS} // "$ENV{HOME}/.claude/projects";
 my $STATE    = $ENV{HERDR_ARTIFACTS_STATE}
     // "$ENV{HOME}/.local/state/herdr-artifacts/state.json";
 my $PAGES    = dirname($STATE) . '/pages';
-my $SESSIONS = $ENV{HERDR_ARTIFACTS_SESSIONS} // "$ENV{HOME}/.claude/sessions";
 # Raise this to read every transcript again after what is read from them changed.
-my $VERSION  = 8;
+my $VERSION  = 3;
 my $MAX_ASSET = 4 * 1024 * 1024;
 
 my $PUBLISH = qr/publish_files|publish_version|edit_version|create_from_type|delete_artifact/;
@@ -50,10 +49,6 @@ my $ASK_TITLE   = qr/\A相談\s*[:：] | 決めて | 判断 | 確認のお願い
 my $SETTLED     = qr/決まりました/;
 my $NUMBERED    = qr/\A[0-9０-９]+\s*[.．)）、]/;
 my $QUESTION    = qr/(?:ですか|ますか|でしょうか)\s*[?？]?\z/;
-
-# JSON::XS is much faster on large transcripts, but is not a core module.
-my $JSON = eval { require JSON::XS; 'JSON::XS' } // 'JSON::PP';
-my $json = $JSON->new->utf8;
 
 sub load_state {
     open my $fh, '<:raw', $STATE or return {};
@@ -222,7 +217,7 @@ sub answer_of {
         : ($content // ());
     for my $text (@texts) {
         next unless $text =~ /\A\s*\{/;
-        my $answer = eval { $JSON->new->decode($text) };
+        my $answer = eval { $json->decode(encode('UTF-8', $text)) };
         return $answer if ref $answer eq 'HASH';
     }
     return undef;
@@ -294,89 +289,8 @@ sub scan_title {
     $state->{threads}{$session}{$kind} = $title;
 }
 
-# The start of a message as plain text, without what it quotes.
-sub excerpt {
-    my ($text) = @_;
-    my $own = join "\n", grep { !/\A\s*>/ } split /\n/, $text;
-    $text = $own if $own =~ /\S/;
-    $text =~ s/^\s*#+\s+//mg;
-    $text =~ s/\*\*|`//g;
-    $text =~ s/\s+/ /g;
-    $text =~ s/\A | \z//g;
-    return length $text > 200 ? substr($text, 0, 200) . '…' : $text;
-}
-
-# The state of a /goal. Claude Code notes the goal when it is set (a "sentinel",
-# repeated now and then), every time it is judged, and when it is cleared (met
-# and sentinel at once).
-sub scan_goal {
-    my ($thread, $status, $at) = @_;
-    my $condition = excerpt($status->{condition} // return);
-    if ($status->{met} && $status->{sentinel}) {
-        delete $thread->{goal};
-        return;
-    }
-    my $old  = $thread->{goal};
-    my $goal = $old && $old->{condition} eq $condition ? $old : { condition => $condition };
-    $goal->{state}  = $status->{met} ? 'met' : 'active';
-    $goal->{at}     = $at;
-    $goal->{reason} = excerpt($status->{reason}) if defined $status->{reason};
-    $thread->{goal} = $goal;
-}
-
-# The recap of a thread, the instruction given after it, and its goal.
-sub scan_status {
-    my ($state, $line) = @_;
-    my $recap = index($line, '"subtype":"away_summary"') >= 0;
-    return
-        unless $recap
-        || index($line, '"type":"last-prompt"') >= 0
-        || index($line, '"type":"goal_status"') >= 0
-        || index($line, 'Goal paused') >= 0;
-    my $entry = eval { $json->decode($line) } // return;
-    my $session = $entry->{sessionId} // return;
-    my $thread  = $state->{threads}{$session} //= {};
-    if ($recap && ($entry->{subtype} // '') eq 'away_summary') {
-        (my $text = $entry->{content} // '') =~ s/\s*\(turn off recaps in \/config\)\s*\z//;
-        $thread->{recap}    = $text;
-        $thread->{recap_at} = $entry->{timestamp};
-        delete $thread->{prompted};
-    }
-    elsif (($entry->{type} // '') eq 'attachment' && ($entry->{attachment}{type} // '') eq 'goal_status') {
-        scan_goal($thread, $entry->{attachment}, $entry->{timestamp}) unless $entry->{isSidechain};
-    }
-    elsif (($entry->{subtype} // '') eq 'informational' && ($entry->{content} // '') =~ /\AGoal paused/) {
-        $thread->{goal}{state} = 'paused' if $thread->{goal};
-    }
-    elsif (($entry->{type} // '') eq 'last-prompt') {
-        my $prompt = excerpt($entry->{lastPrompt} // return);
-        # The same prompt is written again and again.
-        return if $prompt eq ($thread->{prompt} // '');
-        $thread->{prompt}   = $prompt;
-        $thread->{prompted} = 1;
-        # A message makes a paused goal go on.
-        my $goal = $thread->{goal};
-        $goal->{state} = 'active' if $goal && $goal->{state} eq 'paused';
-    }
-}
-
-# The last thing said to the person, decoded once per scan of a transcript.
-sub scan_reply {
-    my ($state, $line) = @_;
-    my $entry = eval { $json->decode($line) } // return;
-    return if ($entry->{type} // '') ne 'assistant' || $entry->{isSidechain};
-    my $content = $entry->{message}{content};
-    return unless ref $content eq 'ARRAY';
-    my ($text) = map { $_->{text} } grep { ref $_ eq 'HASH' && ($_->{type} // '') eq 'text' } @$content;
-    return unless defined $text;
-    my $thread = $state->{threads}{ $entry->{sessionId} // return } //= {};
-    $thread->{reply}    = excerpt($text);
-    $thread->{reply_at} = $entry->{timestamp};
-}
-
 sub scan_line {
     my ($state, $events, $calls, $line) = @_;
-    scan_status($state, $line);
     scan_title($state, $line) if index($line, '-title"') >= 0;
 
     # Transcripts are large. index() rules out most lines before any regex runs.
@@ -414,48 +328,15 @@ sub scan_file {
     seek $fh, $offset, 0;
     # Calls which have not been answered yet, of this transcript only.
     my $calls = $state->{pending}{$path} // {};
-    my $reply;
     while (my $line = <$fh>) {
         # A line still being written is read again next time.
         last unless $line =~ /\n\z/;
         $offset += length $line;
         scan_line($state, $events, $calls, $line);
-        $reply = $line
-            if index($line, '"type":"assistant"') >= 0 && index($line, '"type":"text"') >= 0
-            && index($line, '"isSidechain":true') < 0;
     }
-    scan_reply($state, $reply) if defined $reply;
     $state->{offsets}{$path} = $offset;
     if (%$calls) { $state->{pending}{$path} = $calls }
     else         { delete $state->{pending}{$path} }
-}
-
-# The running sessions, by the Herdr terminal each of them runs in.
-sub live_sessions {
-    my %session_of;
-    for my $file (glob "$SESSIONS/*.json") {
-        open my $fh, '<:raw', $file or next;
-        local $/;
-        my $session = eval { $json->decode(<$fh>) } // next;
-        $session_of{ $session->{pid} } = $session if ($session->{pid} // '') =~ /\A[0-9]+\z/;
-    }
-    return {} unless %session_of;
-
-    # "eww" adds the environment, where herdr-core puts the terminal of a process.
-    open my $ps, '-|', 'ps', 'eww', '-o', 'pid=,command=', '-p', join(',', keys %session_of)
-        or return {};
-    my %live;
-    while (my $line = <$ps>) {
-        my ($pid) = $line =~ /\A\s*([0-9]+)\s/ or next;
-        my ($terminal) = $line =~ /\sHC_TERMINAL_ID=(\S+)/ or next;
-        my $session = $session_of{$pid} // next;
-        $live{$terminal} = {
-            id    => $session->{sessionId},
-            title => $session->{name},
-        };
-    }
-    close $ps;
-    return \%live;
 }
 
 sub listing {
@@ -493,12 +374,16 @@ sub listing {
 }
 
 sub main {
+    # One at a time: the panel and a dialog can both run this, and an edit must
+    # not be applied to the copy of a page twice.
+    make_path(dirname($STATE));
+    open my $lock, '>>', "$STATE.lock" or die "$STATE.lock: $!\n";
+    flock $lock, LOCK_EX or die "$STATE.lock: $!\n";
+
     my $state = load_state();
     if (($state->{version} // 0) != $VERSION) {
         delete @$state{qw(offsets pending)};
         $_->{page_at} = '' for values %{ $state->{items} // {} };
-        # Read again from the start, so that nothing stale is kept.
-        delete $_->{goal} for values %{ $state->{threads} // {} };
         $state->{version} = $VERSION;
     }
     my @files;
@@ -515,18 +400,6 @@ sub main {
 
     save_state($state);
     my $live = live_sessions();
-    for my $session (values %$live) {
-        my $thread = $state->{threads}{ $session->{id} // '' } // {};
-        $session->{title} //= $thread->{custom} // $thread->{ai};
-        $session->{recap}    = $thread->{recap};
-        $session->{recap_at} = $thread->{recap_at};
-        $session->{goal}     = $thread->{goal};
-        # Only what the recap does not know yet.
-        $session->{prompt} = $thread->{prompted} ? $thread->{prompt} : undef;
-        my $newer = ($thread->{reply_at} // '') gt ($thread->{recap_at} // '');
-        $session->{reply}    = $newer ? $thread->{reply}    : undef;
-        $session->{reply_at} = $newer ? $thread->{reply_at} : undef;
-    }
     print $json->encode({ items => listing($state, $live), live => $live }), "\n";
 }
 

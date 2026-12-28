@@ -99,46 +99,4 @@ is_deeply $item->{confirmed}, ['色 → 青'], 'what was decided is listed';
 is_deeply $item->{threads}, [ { id => 's1', title => '色を決める' } ], 'the publishing thread';
 ok -f $item->{page}, 'the page is kept for the preview';
 
-my @lines = (
-    { type => 'system', subtype => 'away_summary', sessionId => 's1', timestamp => '2026-01-04T00:00:00Z',
-      content => '目的は色決めです。 (turn off recaps in /config)' },
-    { type => 'last-prompt', sessionId => 's1', lastPrompt => "> 色は青\n次は **形** を" },
-);
-append(@lines);
-items();
-my $thread = do {
-    open my $fh, '<:raw', "$dir/state.json" or die $!;
-    local $/;
-    $json->decode(<$fh>)->{threads}{s1};
-};
-is $thread->{recap}, '目的は色決めです。', 'the recap, without the hint';
-is $thread->{prompt}, '次は 形 を', 'the instruction after the recap, without the quote';
-ok $thread->{prompted}, 'which the recap does not know yet';
-ok !exists $thread->{goal}, 'a message does not make a goal';
-
-sub goal_status {
-    return {
-        type => 'attachment', sessionId => 's2', timestamp => '2026-01-05T00:00:00Z',
-        attachment => { type => 'goal_status', condition => 'CI を通す', @_ },
-    };
-}
-
-sub goal {
-    items();
-    open my $fh, '<:raw', "$dir/state.json" or die $!;
-    local $/;
-    return $json->decode(<$fh>)->{threads}{s2}{goal};
-}
-
-append(goal_status(met => \0, sentinel => \1));
-is goal()->{state}, 'active', 'a goal which is set';
-append(goal_status(met => \0, reason => 'テストが落ちている'));
-is goal()->{reason}, 'テストが落ちている', 'why it is not met yet';
-append({ type => 'system', subtype => 'informational', sessionId => 's2', content => 'Goal paused · send a message' });
-is goal()->{state}, 'paused', 'a paused goal';
-append(goal_status(met => \1, reason => '通った'));
-is goal()->{state}, 'met', 'a met goal';
-append(goal_status(met => \1, sentinel => \1));
-is goal(), undef, 'a cleared goal is gone';
-
 done_testing;

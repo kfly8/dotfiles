@@ -1,14 +1,15 @@
 // What each running Claude Code thread is up to, so that it does not have to be
 // remembered. The recaps Claude Code writes by itself are shown, so that no
-// tokens are spent on it. The collector of the artifacts mod reads them.
+// tokens are spent on it. collect.pl reads them from the transcripts, as soon as
+// one of them changes.
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, appHome, run, theme, settings, focused, agents, window, checking } from "herdr";
+import { exec, appHome, run, theme, settings, focused, agents, window, watchFolder, checking } from "herdr";
 
-const TICK_MS = 5_000;
-const REFRESH_MS = 30_000;
-const HIDDEN_REFRESH_MS = 60_000;
+const GAP_MS = 700; // between two reads: a working agent writes all the time
+const TICK_MS = 1_000;
+const REFRESH_MS = 30_000; // in case a watch missed something, and for the ages
 const TEXT = 15; // px before zoom: this is read, not glanced at
 const LINE = "24px"; // a bare number would be a multiplier
 const SMALL = 13;
@@ -33,38 +34,102 @@ export default class Threads extends View {
     this.filter = "here";
     this.live = null;
     this.error = null;
-    this.loading = false;
-    this.refreshed = 0;
     this.width = null;
+    this.reading = false;
+    this.stale = false; // something changed since the last read
+    this.readAt = 0;
+    this.files = new Set(); // the transcripts which matter
+    this.watches = new Map(); // folder => pending watch
+    this.closed = false;
     if (checking()) return;
     cx.timer.every(TICK_MS, (cx) => this.tick(cx));
     this.refresh(cx);
   }
 
+  close() {
+    this.closed = true;
+    this.watch([]);
+  }
+
+  // Nobody looks at a hidden window: what changed is read when it is shown again.
   tick(cx) {
-    // An agent which just started is not known yet.
-    const terminal = focused()?.terminal;
-    const unknown = terminal && !this.live?.[terminal] && agents().some((a) => a.address === terminal);
-    const every = window()?.visible === false ? HIDDEN_REFRESH_MS : REFRESH_MS;
-    if (unknown || Date.now() - this.refreshed >= every) this.refresh(cx);
+    if (window()?.visible === false) return;
+    if (this.stale || Date.now() - this.readAt >= REFRESH_MS) this.refresh(cx);
   }
 
   refresh(cx) {
-    if (this.loading) return;
-    this.loading = true;
-    this.refreshed = Date.now();
+    this.stale = true;
+    if (this.reading || this.closed) return;
+    this.reading = true;
     cx.spawn(async (cx) => {
       try {
-        const result = await exec("/usr/bin/perl", [`${appHome()}/mods/artifacts/collect.pl`], { timeout: 120_000 });
-        if (result.code !== 0) throw new Error(result.stderr.trim() || `exit ${result.code}`);
-        this.live = JSON.parse(result.stdout).live;
-        this.error = null;
-      } catch (error) {
-        this.error = String(error?.message ?? error);
+        while (this.stale && !this.closed) {
+          const wait = this.readAt + GAP_MS - Date.now();
+          if (wait > 0) await cx.sleep(wait);
+          this.stale = false;
+          this.readAt = Date.now();
+          await this.read(cx);
+          cx.notify();
+        }
+      } finally {
+        this.reading = false;
       }
-      this.loading = false;
-      cx.notify();
     });
+  }
+
+  async read(cx) {
+    try {
+      const result = await exec("/usr/bin/perl", [`${appHome()}/mods/threads/collect.pl`], { timeout: 60_000 });
+      if (result.code !== 0) throw new Error(result.stderr.trim() || `exit ${result.code}`);
+      const { live, watch, files } = JSON.parse(result.stdout);
+      this.live = live;
+      this.files = new Set(files);
+      this.error = null;
+      if (!this.closed) this.watch(watch, cx);
+    } catch (error) {
+      this.error = String(error?.message ?? error);
+    }
+  }
+
+  // Watches exactly these folders.
+  watch(folders, cx) {
+    for (const [folder, pending] of this.watches) {
+      if (folders.includes(folder)) continue;
+      this.watches.delete(folder);
+      pending.cancel();
+    }
+    for (const folder of folders) {
+      if (this.watches.has(folder)) continue;
+      this.stale = true; // it may have changed before the watch began
+      this.watches.set(folder, watchFolder(folder));
+      cx.spawn((cx) => this.follow(folder, cx));
+    }
+  }
+
+  async follow(folder, cx) {
+    let pending = this.watches.get(folder);
+    try {
+      while (pending && this.watches.get(folder) === pending) {
+        const paths = await pending;
+        if (this.watches.get(folder) !== pending) return;
+        if (!paths.length) break; // taken away by the app: the next read starts it again
+        pending = watchFolder(folder);
+        this.watches.set(folder, pending);
+        if (!paths.some((path) => this.matters(folder, path))) continue;
+        if (window()?.visible === false) this.stale = true;
+        else this.refresh(cx);
+      }
+    } catch {
+      // Not watchable now: the timer still reads it.
+    }
+    if (this.watches.get(folder) === pending) this.watches.delete(folder);
+  }
+
+  // The folder itself stands for "too many changes to list". A project folder also
+  // holds the transcripts of other sessions and of subagents.
+  matters(folder, path) {
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    return path === folder || this.files.has(name) || (name.endsWith(".json") && folder.endsWith("/sessions"));
   }
 
   running() {
