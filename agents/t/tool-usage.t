@@ -48,4 +48,19 @@ subtest 'without --files the ranking is by tool' => sub {
   like $out, qr/^\s+\S+M\s+\S+%\s+\d+ calls\s+avg\s+\d+\s+Read$/m;
 };
 
+subtest 'every own tool in a call counts, and the unused ones are named' => sub {
+  my $bin = $home->child('.agents/bin');
+  $bin->mkdir;
+  for my $name (qw(gh pr-wait outline rg-brief)) { $bin->child($name)->spew_utf8("#!/bin/sh\n"); $bin->child($name)->chmod(0755) }
+  my $file = $home->child(".claude/projects/$key/session.jsonl");
+  @lines = ();
+  record('Bash', { command => "cd x; gh pr create | tail -1\n(sleep 5; ~/.agents/bin/pr-wait 7)& wait" }, 'x' x 100);
+  record('Bash', { command => 'T=1 pr-wait 8 && echo use outline here' }, 'x' x 100);
+  $file->append_utf8(join("\n", @lines) . "\n");
+  my ($code, $out) = usage();
+  is $code, 0;
+  like $out, qr/^  own tools used: pr-wait 2, gh 1$/m, 'two tools in one call both count';
+  like $out, qr/^  own tools not used: outline, rg-brief$/m, 'a name in an argument is not a use';
+};
+
 done_testing;

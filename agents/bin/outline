@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// summary: Show the outline of a file (TS/JS symbols or Markdown headings) with line ranges, or print one symbol or section.
+// summary: Instead of cat or sed on a long TS/JS or Markdown file: list its symbols or headings with line ranges, then print one by name.
 //
 // Usage:
 //   outline <file>                 # list top-level symbols / headings with line ranges
@@ -139,4 +139,8 @@ function fail(names) {
 }
 
 if (/\.(md|markdown)$/i.test(file)) markdown()
-else code()
+else if (/\.[mc]?[jt]sx?$/i.test(file)) code()
+else {
+  console.error(`outline: ${file} is neither TS/JS nor Markdown`)
+  process.exit(1)
+}

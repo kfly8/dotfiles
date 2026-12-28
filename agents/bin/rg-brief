@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# summary: Search with ripgrep, but print match counts per file and only a few short matching lines each.
+# summary: Instead of rg or grep when a word may match in many files: match counts per file and a few short lines of each.
 #
 # Usage:
 #   rg-brief <pattern> [paths...] [rg options...]

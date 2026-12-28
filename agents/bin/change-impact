@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# summary: List the top-level symbols and routes a diff touches, and where the exported ones are used.
+# summary: Before changing or reviewing exported TS/JS code: the symbols and routes a diff touches and who uses them. codex-review runs it for you.
 #
 # Usage:
 #   change-impact                 # merge-base of HEAD and origin/main .. HEAD

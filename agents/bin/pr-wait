@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# summary: Wait until a PR's CI has finished (and, with --review, the bot has reviewed the head), then print pr-status.
+# summary: Instead of a sleep loop after pushing to a PR: wait until its CI has finished (and, with --review, the bot has reviewed the head), then print pr-status.
 #
 # Usage:
 #   pr-wait <PR number | URL> [-R owner/repo] [--review] [--reviewer login] [--timeout 45]

@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# summary: One compact view of a PR: head, mergeability, CI by state, the latest bot review on the head, and open findings.
+# summary: Instead of several gh pr view/checks calls, one compact view of a PR now: head, mergeability, CI by state, the latest bot review on the head, and open findings.
 #
 # Usage:
 #   pr-status <PR number | URL> [-R owner/repo] [--reviewer login]

@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# summary: Print only the failing part of GitHub Actions logs (failed tests, errors) for a PR, a run or a job.
+# summary: Instead of gh run view --log when CI is red: only the failing part of the logs of a PR, a run or a job.
 #
 # Usage:
 #   ci-failures <PR number | run URL | job URL | run id> [-R owner/repo] [--max N]
@@ -79,12 +79,14 @@ for my $job (@jobs) {
   }
   # Summary lines and annotated errors from any tool.
   push @out, grep { /^\s*(?:Test Files|Tests)\s/ || /##\[error\]/ } @lines;
-  # Nothing recognized: the tail before the step failed.
-  unless (@out) {
+  # Nothing that tells the reason: the tail of the output of the step that failed.
+  unless (grep { !/##\[error\]Process completed/ } @out) {
     my ($end) = grep { $lines[$_] =~ /##\[error\]Process completed/ } 0 .. $#lines;
     $end //= $#lines;
-    my $start = $end - 30 < 0 ? 0 : $end - 30;
-    @out = @lines[$start .. $end];
+    my ($step) = reverse grep { $lines[$_] =~ /^##\[endgroup\]/ } 0 .. $end;
+    my $start = defined $step ? $step + 1 : 0;
+    $start = $end - 30 if $end - $start > 30;
+    @out = grep { /\S/ } @lines[$start .. $end];
   }
   my %seen;
   @out = grep { !$seen{$_}++ } @out;

@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# summary: Wait until the GitHub Actions runs of a commit have finished, then print the result of each job.
+# summary: After a merge or a push without a PR: wait for the GitHub Actions runs of a commit, then print the result of each job.
 #
 # Usage:
 #   ci-wait [commit | branch | tag] [-R owner/repo] [--timeout 45] [--interval 15] [--appear 90]

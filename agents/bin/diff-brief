@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# summary: Summarize a git diff per file (status, +/- lines, changed functions) without printing the hunks.
+# summary: Before git diff on more than a few files: list per file the +/- lines and the changed functions, to choose which hunks to read.
 #
 # Usage:
 #   diff-brief [git-diff-args...]
