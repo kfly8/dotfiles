@@ -13,6 +13,7 @@ const LINE = "24px"; // a bare number would be a multiplier
 const SMALL = 13;
 const MET_FOR_MS = 24 * 60 * 60_000; // how long a met goal stays
 const GOALS = { active: ["進行中", "working"], paused: ["一時停止", "blocked"], met: ["達成", "done"] };
+const SHOWN_PAGES = 3; // until asked for more
 const RAIL = 160; // narrower than this, the sidebar is folded and has no room for text
 
 const LABELS = { blocked: "返事待ち", done: "完了・未読", working: "作業中", idle: "待機" };
@@ -33,6 +34,7 @@ export default class Threads extends View {
     this.live = null;
     this.error = null;
     this.width = null;
+    this.whole = new Set(); // the threads of which every page is shown
     this.follower = new Follower("threads", (data, error) => {
       if (data) this.live = data.live;
       this.error = error;
@@ -100,6 +102,34 @@ export default class Threads extends View {
         .child(div().text_size(TEXT).line_height(LINE).child(goal.reason)));
   }
 
+  // What the thread wants to be looked at, on servers which are running.
+  pages({ id, pages = [] }) {
+    if (!pages.length) return null;
+    const t = theme();
+    const all = this.whole.has(id) || pages.length <= SHOWN_PAGES + 1;
+    const shown = all ? pages : pages.slice(0, SHOWN_PAGES);
+    // The card itself can be clicked as well.
+    const click = (act) => (_event, cx) => { cx.stop_propagation(); act(cx); };
+    return v_flex()
+      .gap(2)
+      .child(div().text_size(SMALL).font_semibold().text_color(t.muted).child("確認できるページ"))
+      .children(shown.map((page) => v_flex()
+        .id(`page-${id}-${page.url}`)
+        .px(8)
+        .py(4)
+        .rounded(6)
+        .cursor_pointer()
+        .hover((s) => s.bg(t.hover))
+        .on_click(click((cx) => cx.open_url(page.url)))
+        .when(!!page.text, (el) => el.child(div().text_size(TEXT).line_height(LINE).child(page.text)))
+        .child(h_flex()
+          .gap(8)
+          .child(div().flex_1().min_w(0).truncate().text_size(SMALL).text_color(t.accent).child(page.url.replace(/^https?:\/\//, "")))
+          .child(div().flex_none().text_size(SMALL).text_color(t.dim).child(ago(page.at))))))
+      .when(!all, (el) => el.child(h_flex().px(8).child(
+        this.button(`pages-${id}`, `ほか ${pages.length - shown.length} 件`, (cx) => { cx.stop_propagation(); this.whole.add(id); cx.notify(); }))));
+  }
+
   // What the thread was doing: the recap, then what was said after it.
   card(thread, jump) {
     const t = theme();
@@ -110,6 +140,7 @@ export default class Threads extends View {
         .child(text(body));
 
     const goal = this.goal(thread.goal);
+    const pages = this.pages(thread);
 
     return v_flex()
       .id(`thread-${thread.terminal}`)
@@ -131,6 +162,7 @@ export default class Threads extends View {
           .child(div().flex_none().text_size(SMALL).text_color(t.muted).child(thread.recap_at ? ago(thread.recap_at) : "")))
       .when(!!goal, (el) => el.child(goal))
       .when(!!thread.recap, (el) => el.child(text(thread.recap)))
+      .when(!!pages, (el) => el.child(pages))
       .when(!!thread.prompt, (el) => el.child(after(thread.recap ? "そのあとの指示" : "最後の指示", thread.prompt)))
       .when(!!thread.reply, (el) => el.child(after(thread.recap ? "そのあとの返答" : "最後の返答", thread.reply)));
   }

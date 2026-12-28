@@ -6,6 +6,7 @@ use utf8;
 
 use File::Basename qw(dirname);
 use File::Temp qw(tempdir);
+use IO::Socket::INET ();
 use JSON::PP ();
 use Test::More;
 
@@ -114,6 +115,28 @@ subtest 'a line still being written is read when it is complete' => sub {
     is thread()->{prompt}, '続けて';
     spew('>>', $transcript, substr($line, 30) . "\n");
     is thread()->{prompt}, '最後の指示';
+};
+
+subtest 'pages on servers of this machine' => sub {
+    my $server = IO::Socket::INET->new(Listen => 1, LocalAddr => '127.0.0.1') or die $@;
+    my $base   = 'http://localhost:' . $server->sockport;
+    # A port nobody listens on.
+    my $closed = IO::Socket::INET->new(Listen => 1, LocalAddr => '127.0.0.1') or die $@;
+    my $gone   = 'http://localhost:' . $closed->sockport;
+    close $closed;
+    my $say = sub {
+        my ($at, $text, $reason) = @_;
+        my $reply = reply($at, $text);
+        $reply->{message}{stop_reason} = $reason // 'end_turn';
+        append($reply);
+        return [ map { [ @$_{qw(url text at)} ] } @{ thread()->{pages} } ];
+    };
+    my ($one, $two) = ('2026-01-06T00:00:00Z', '2026-01-07T00:00:00Z');
+    is_deeply $say->($one, "- 一覧: $base/\n- 設定: $base/settings\n- 停止中: $gone/"),
+        [ [ "$base/", '一覧', $one ], [ "$base/settings", '設定', $one ] ], 'as long as the server runs';
+    is_deeply $say->($one, "起動を待つ: $base/wait", 'tool_use')->[0][0], "$base/", 'only what a report says';
+    is_deeply $say->($two, "$base/settings"),
+        [ [ "$base/settings", '設定', $two ], [ "$base/", '一覧', $one ] ], 'the last one first, each once';
 };
 
 subtest 'nothing is written when nothing changed' => sub {

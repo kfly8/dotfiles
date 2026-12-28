@@ -1,13 +1,18 @@
 #!/usr/bin/env perl
 # Print what each running Claude Code thread is up to, as JSON:
 #
-#   live:  terminal => { id, title, goal, recap, recap_at, prompt, reply, reply_at }
+#   live:  terminal => { id, title, goal, recap, recap_at, prompt, reply, reply_at,
+#                        pages: [{ url, text, at }] }
 #   watch: the folders to watch for a change of it
 #   files, whole: what matters in those folders, see follow.js
 #
 # Nothing is summarized here, which would cost tokens: Claude Code writes a recap
 # ("away_summary") into the transcript by itself. The instruction and the reply
 # are listed only if they are newer than the recap.
+#
+# "pages" are those on servers of this machine which the replies of the thread name,
+# the last ones first: what it wants to be looked at. They are listed as long as the
+# server runs, and if it is not one of another running thread, on the same port.
 #
 # Only the transcripts of the running threads are read, and only what was added
 # since the last time: the state file keeps how far each one was read.
@@ -20,10 +25,12 @@ use FindBin;
 # The mod folder is a symlink into the repository, where lib/ is.
 use lib "$FindBin::RealBin/../../lib";
 use ClaudeSessions qw($json sessions_dir live_sessions transcript_of read_added load_state save_state);
+use LocalServers qw(local_pages port_of servers);
 
 my $STATE   = $ENV{HERDR_THREADS_STATE} // "$ENV{HOME}/.local/state/herdr-threads/state.json";
 # Raise this to read the transcripts again after what is read from them changed.
-my $VERSION = 1;
+my $VERSION = 2;
+my $MAX_PAGES = 30;    # remembered per thread
 
 # Transcripts are large. Only a line holding one of these is decoded.
 my @MARKS = (
@@ -109,6 +116,41 @@ sub read_reply {
     return 1;
 }
 
+# The pages the last message of a turn names. What is said in between is not a report.
+sub read_pages {
+    my ($thread, $line) = @_;
+    my $entry = eval { $json->decode($line) } // return;
+    return if ($entry->{type} // '') ne 'assistant' || $entry->{isSidechain};
+    return if ($entry->{message}{stop_reason} // '') ne 'end_turn' || ref $entry->{message}{content} ne 'ARRAY';
+    my %seen;
+    my @new = grep { !$seen{ $_->{url} }++ }
+        map { local_pages($_->{text} // '') } grep { ref $_ eq 'HASH' && ($_->{type} // '') eq 'text' } @{ $entry->{message}{content} };
+    return unless @new;
+    my %old = map { $_->{url} => $_ } @{ $thread->{pages} // [] };
+    for my $page (@new) {
+        $page->{at}   = $entry->{timestamp};
+        $page->{text} = excerpt($page->{text});
+        $page->{text} = $old{ $page->{url} }{text} if $page->{text} eq '' && $old{ $page->{url} };
+    }
+    my @pages = (@new, grep { !$seen{ $_->{url} } } @{ $thread->{pages} // [] });
+    $#pages = $MAX_PAGES - 1 if @pages > $MAX_PAGES;
+    $thread->{pages} = \@pages;
+}
+
+# Leaves the pages of each session which can be opened now.
+sub keep_running {
+    my (@sessions) = @_;
+    my %port = map { port_of($_->{url}) => 1 } map { @{ $_->{pages} } } @sessions;
+    my $servers = servers(sort { $a <=> $b } keys %port);
+    my %live = map { $_->{id} => 1 } @sessions;
+    for my $session (@sessions) {
+        $session->{pages} = [ grep {
+            my $owner = $servers->{ port_of($_->{url}) };
+            defined $owner && ($owner eq $session->{id} || !$live{$owner});
+        } @{ $session->{pages} } ];
+    }
+}
+
 # Reads what was added to a transcript. Returns whether there was anything.
 sub read_transcript {
     my ($thread, $path) = @_;
@@ -126,6 +168,7 @@ sub read_transcript {
         if (index($line, '"type":"assistant"') >= 0 && index($line, '"type":"text"') >= 0) {
             push @replies, $line;
             shift @replies if @replies > 5;
+            read_pages($thread, $line) if $line =~ m{https?://[^/"]*(?:local|127\.|0\.0\.|::1|10\.|192\.168)};
         }
     });
     for my $line (reverse @replies) { last if read_reply($thread, $line) }
@@ -150,12 +193,14 @@ sub main {
         $changed = 1 if read_transcript($thread, $path);
         $session->{title} //= $thread->{custom} // $thread->{ai};
         $session->{$_} = $thread->{$_} for qw(goal recap recap_at);
+        $session->{pages} = $thread->{pages} // [];
         $session->{prompt} = $thread->{prompt} if $thread->{prompted};
         if (($thread->{reply_at} // '') gt ($thread->{recap_at} // '')) {
             $session->{$_} = $thread->{$_} for qw(reply reply_at);
         }
     }
     save_state($STATE, $state) if $changed;
+    keep_running(grep { $_->{pages} } values %$live);
     print $json->encode({ live => $live, watch => [ sort keys %watch ], whole => [ sessions_dir() ], files => \@files }), "\n";
 }
 
