@@ -3,7 +3,7 @@
 #
 #   live:  terminal => { id, title, goal, recap, recap_at, prompt, reply, reply_at }
 #   watch: the folders to watch for a change of it
-#   files: the names of the transcripts in those folders which matter
+#   files, whole: what matters in those folders, see follow.js
 #
 # Nothing is summarized here, which would cost tokens: Claude Code writes a recap
 # ("away_summary") into the transcript by itself. The instruction and the reply
@@ -16,42 +16,20 @@ use warnings;
 use utf8;
 
 use File::Basename qw(basename dirname);
-use File::Path qw(make_path);
 use FindBin;
 # The mod folder is a symlink into the repository, where lib/ is.
 use lib "$FindBin::RealBin/../../lib";
-use ClaudeSessions qw($json sessions_dir live_sessions);
+use ClaudeSessions qw($json sessions_dir live_sessions transcript_of read_added load_state save_state);
 
-my $PROJECTS = $ENV{HERDR_ARTIFACTS_PROJECTS} // "$ENV{HOME}/.claude/projects";
-my $STATE    = $ENV{HERDR_THREADS_STATE} // "$ENV{HOME}/.local/state/herdr-threads/state.json";
+my $STATE   = $ENV{HERDR_THREADS_STATE} // "$ENV{HOME}/.local/state/herdr-threads/state.json";
 # Raise this to read the transcripts again after what is read from them changed.
-my $VERSION  = 1;
+my $VERSION = 1;
 
 # Transcripts are large. Only a line holding one of these is decoded.
 my @MARKS = (
     '"subtype":"away_summary"', '"type":"last-prompt"', '"type":"goal_status"',
     'Goal paused', '"type":"ai-title"', '"type":"custom-title"',
 );
-
-sub load_state {
-    my $fresh = { version => $VERSION, threads => {} };
-    open my $fh, '<:raw', $STATE or return $fresh;
-    local $/;
-    my $state = eval { $json->decode(<$fh>) } // return $fresh;
-    return ($state->{version} // 0) == $VERSION ? $state : $fresh;
-}
-
-# How far a transcript was read and what was found are replaced together, so a
-# second copy of the panel can do no harm.
-sub save_state {
-    my ($state) = @_;
-    make_path(dirname($STATE));
-    my $tmp = "$STATE.$$";
-    open my $fh, '>:raw', $tmp or die "$tmp: $!\n";
-    print {$fh} $json->encode($state);
-    close $fh or die "$tmp: $!\n";
-    rename $tmp, $STATE or die "$STATE: $!\n";
-}
 
 # The start of a message as plain text, without what it quotes.
 sub excerpt {
@@ -137,15 +115,9 @@ sub read_transcript {
     my $size = -s $path // return;
     %$thread = () if $size < ($thread->{offset} // 0);    # written anew
     my $offset = $thread->{offset} //= 0;
-    return if $size == $offset;
-
-    open my $fh, '<:raw', $path or return;
-    seek $fh, $offset, 0;
     my @replies;
-    while (my $line = <$fh>) {
-        # A line still being written is read again next time.
-        last unless $line =~ /\n\z/;
-        $offset += length $line;
+    $offset = read_added($path, $offset, sub {
+        my ($line) = @_;
         for my $mark (@MARKS) {
             next if index($line, $mark) < 0;
             read_line($thread, $line);
@@ -155,7 +127,7 @@ sub read_transcript {
             push @replies, $line;
             shift @replies if @replies > 5;
         }
-    }
+    });
     for my $line (reverse @replies) { last if read_reply($thread, $line) }
     return if $offset == $thread->{offset};
     $thread->{offset} = $offset;
@@ -163,15 +135,14 @@ sub read_transcript {
 }
 
 sub main {
-    my $state   = load_state();
+    my $state   = load_state($STATE, $VERSION);
     my $live    = live_sessions();
     my %watch   = (sessions_dir() => 1);
     my $changed = 0;
     my @files;
     for my $session (values %$live) {
         my $id = $session->{id} // next;
-        next unless $id =~ /\A[\w-]+\z/;
-        my ($path) = glob "$PROJECTS/*/$id.jsonl" or next;
+        my $path = transcript_of($id) // next;
         $watch{ dirname($path) } = 1;
         push @files, basename($path);
 
@@ -184,8 +155,8 @@ sub main {
             $session->{$_} = $thread->{$_} for qw(reply reply_at);
         }
     }
-    save_state($state) if $changed;
-    print $json->encode({ live => $live, watch => [ sort keys %watch ], files => \@files }), "\n";
+    save_state($STATE, $state) if $changed;
+    print $json->encode({ live => $live, watch => [ sort keys %watch ], whole => [ sessions_dir() ], files => \@files }), "\n";
 }
 
 main();

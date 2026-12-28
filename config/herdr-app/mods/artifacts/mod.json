@@ -4,6 +4,6 @@
   "overlay": { "width": 960, "height": 0.9 },
   "palette": [
     { "title": "Artifacts", "command": "mod.open", "args": { "name": "artifacts" }, "words": "artifact claude confirm 確認" },
-    { "title": "Artifacts パネルの表示を切り替える", "command": "layout.toggle", "args": { "id": "artifacts-panel" }, "words": "artifact claude confirm 確認" }
+    { "title": "右のパネル(ファイル、PR、Artifacts)の表示を切り替える", "command": "layout.toggle", "args": { "id": "artifacts-panel" }, "words": "artifact files ファイル pull request PR claude confirm 確認" }
   ]
 }

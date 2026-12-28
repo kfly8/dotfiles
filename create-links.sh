@@ -54,6 +54,7 @@ create_symlink "$PWD/agents"          "$HOME/.agents"
 mkdir -p $HOME/.config/herdr-app/mods
 create_symlink "$PWD/config/herdr-app/mods/artifacts" "$HOME/.config/herdr-app/mods/artifacts"
 create_symlink "$PWD/config/herdr-app/mods/threads" "$HOME/.config/herdr-app/mods/threads"
+create_symlink "$PWD/config/herdr-app/mods/edited" "$HOME/.config/herdr-app/mods/edited"
 
 mkdir -p $HOME/.claude
 create_symlink "../.agents/AGENTS.md" "$HOME/.claude/CLAUDE.md"
