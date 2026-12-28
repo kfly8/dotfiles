@@ -108,6 +108,19 @@ subtest 'files edited with a tool' => sub {
         'after a commit, and without what is gone';
 };
 
+subtest 'files Git ignores' => sub {
+    spew("$repo/.git/info/exclude", "/out/\n*.log\n");
+    spew("$repo/$_", 'x', 0) for 'out/a', 'out/tracked', 'lib/日 本.log';
+    git('add', '-f', 'out/tracked');
+    git('commit', '-q', '-m', 't');
+    append('s1.jsonl', map { { timestamp => at(5), toolUseResult => { filePath => "$repo/$_", structuredPatch => [] } } }
+        'out/a', 'out/tracked', 'lib/日 本.log');
+    my $edited = edited()->{$repo};
+    is $edited->{'out/a'},         'ignored', 'in an ignored folder';
+    is $edited->{'lib/日 本.log'}, 'ignored', 'by its name';
+    is $edited->{'out/tracked'},   undef,     'not what is committed anyway';
+};
+
 subtest 'files changed by a shell command' => sub {
     spew("$repo/noted.pl", 'x', 0);
     append('s1.jsonl', bash('b1', 10, 12, 'make', bashEditDiff => { createdFiles => ["$repo/noted.pl"], files => [] }));

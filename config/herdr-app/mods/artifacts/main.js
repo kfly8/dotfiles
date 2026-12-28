@@ -1,9 +1,11 @@
 // The artifacts published by Claude Code on this machine, with the ones which
 // ask for a confirmation on top. collect.pl reads them from the transcripts.
 //
-// As a panel (props.part "panel") it follows the thread of the shown tab, and a
-// row opens its preview in a dialog. As an overlay the preview replaces the list.
-// The panel draws the previews of what it lists ahead of time, one at a time.
+// As a panel (props.part "panel") it follows the thread of the shown tab. A row opens
+// the page in a window of its own, in front of the app, as a mod cannot show HTML
+// (view.pl). Where that cannot be built, and for a page of which no copy is left, there
+// is a dialog instead, with a picture of the page (render.pl). As an overlay that
+// replaces the list.
 //
 // "Confirmed" is remembered per published version, so an artifact published
 // again comes back as unconfirmed.
@@ -19,9 +21,8 @@ const DONE = "artifacts.done";
 const PREVIEWS = "artifact-previews";
 const TICK_MS = 5_000;
 const REFRESH_MS = 30_000;
-const HIDDEN_REFRESH_MS = 60_000; // still often enough to have the preview ready
+const HIDDEN_REFRESH_MS = 60_000; // still often enough to notice a question
 const SHOWN_QUESTIONS = 4;
-const AHEAD = 5; // previews drawn before they are asked for
 
 function ago(iso) {
   const minutes = Math.floor((Date.now() - Date.parse(iso)) / 60_000);
@@ -35,7 +36,7 @@ function ago(iso) {
 async function script(name, args = []) {
   const result = await exec("/usr/bin/perl", [`${appHome()}/mods/artifacts/${name}`, ...args], { timeout: 120_000 });
   if (result.code !== 0) throw new Error(result.stderr.trim() || `exit ${result.code}`);
-  return JSON.parse(result.stdout);
+  return result.stdout ? JSON.parse(result.stdout) : null;
 }
 
 export default class Artifacts extends View {
@@ -52,14 +53,12 @@ export default class Artifacts extends View {
     this.refreshed = 0;
     this.badge = null;
     this.previews = {};
-    this.drawing = false;
     this.width = 0;
     // The panel hands over what it already has, to show before the collector runs.
-    if (given.item) {
-      this.items = [given.item];
-      if (given.preview) this.previews[this.previewKey(given.item)] = given.preview;
-    }
+    if (given.item) this.items = [given.item];
     if (checking()) return;
+    // So that the first click does not have to wait for it. That one tells of a failure.
+    if (this.panel) cx.spawn(() => script("view.pl", ["build"]).catch(() => {}));
     cx.timer.every(TICK_MS, (cx) => this.tick(cx));
     this.preview(cx);
     this.refresh(cx);
@@ -76,7 +75,6 @@ export default class Artifacts extends View {
     const unknown = terminal && !this.live[terminal] && agents().some((a) => a.address === terminal);
     const every = window()?.visible === false ? HIDDEN_REFRESH_MS : REFRESH_MS;
     if (unknown || Date.now() - this.refreshed >= every) this.refresh(cx);
-    this.drawAhead(cx);
   }
 
   refresh(cx) {
@@ -91,7 +89,6 @@ export default class Artifacts extends View {
         this.live = data.live;
         this.error = null;
         this.preview(cx);
-        this.drawAhead(cx);
       } catch (error) {
         this.error = String(error?.message ?? error);
       }
@@ -124,28 +121,6 @@ export default class Artifacts extends View {
     if (!item?.page || this.previews[this.previewKey(item)]) return;
     cx.spawn(async (cx) => {
       await this.draw(item);
-      cx.notify();
-    });
-  }
-
-  // What a click is likely to ask for: the shown thread's, the unconfirmed, the newest.
-  nextAhead() {
-    const ids = new Set(this.shownThreads().map((x) => x.id));
-    const items = (this.items ?? []).filter((i) => i.page);
-    const mine = items.filter((i) => i.threads.some((x) => ids.has(x.id))).slice(0, AHEAD);
-    const pending = items.filter((i) => this.isPending(i)).slice(0, AHEAD);
-    return [...mine, ...pending, ...items.slice(0, AHEAD)].find((i) => !this.previews[this.previewKey(i)]);
-  }
-
-  // One at a time, to leave the machine to the agents.
-  drawAhead(cx) {
-    if (!this.panel || this.drawing || !this.nextAhead()) return;
-    this.drawing = true;
-    cx.spawn(async (cx) => {
-      for (let item = this.nextAhead(); item; item = this.nextAhead()) {
-        await this.draw(item);
-      }
-      this.drawing = false;
       cx.notify();
     });
   }
@@ -188,11 +163,29 @@ export default class Artifacts extends View {
   }
 
   open(item, cx) {
+    if (!item.page) {
+      this.openDetail(item, cx);
+      return;
+    }
+    const { zoom, dark } = settings();
+    const { page, title, url } = item;
+    // There is nowhere to go for the thread which is shown already.
+    const thread = this.shownThreads().some((x) => item.threads.some((y) => y.id === x.id)) ? null : item.threads[0];
+    const request = { page, title, url, terminal: this.terminalOf(thread), zoom, dark };
+    cx.spawn(async (cx) => {
+      try {
+        await script("view.pl", ["open", JSON.stringify(request)]);
+      } catch {
+        this.openDetail(item, cx);
+      }
+    });
+  }
+
+  openDetail(item, cx) {
     if (this.panel) {
-      const drawn = this.previews[this.previewKey(item)];
       openOverlay({
         mod: "artifacts",
-        props: { url: item.url, item, preview: drawn?.file ? drawn : null },
+        props: { url: item.url, item },
         kind: "dialog",
         width: 960,
         height: 0.9,

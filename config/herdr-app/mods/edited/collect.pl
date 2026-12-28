@@ -4,15 +4,16 @@
 # Print the files the Claude Code thread in a Herdr terminal has edited, or its pull
 # requests, as JSON:
 #
-#   groups: [{ kind: repo | scratch | tmp | other, name, root, more,
-#              files: [{ path, name, at, state: created | edited | deleted }] }]
+#   groups: [{ kind: repo | scratch | tmp | other, name, root, more, moreIgnored,
+#              files: [{ path, name, at, state: created | edited | deleted | ignored }] }]
 #   or
 #   pulls: [{ url, repo, number, at }], the newest first
 #   checkouts: every checkout the thread edited something in, also in its scratchpad
 #   and
 #   watch, whole, files: what to follow, see follow.js
 #
-# "state" is what is not committed yet, so most files have none.
+# "state" is what is not committed yet, or that Git ignores the file, so most files have
+# none. "more" and "moreIgnored" are how many files are left out.
 #
 # The transcript of the thread, and those of its subagents, tell the files edited
 # with a tool. Some sessions also note what a shell command changed in a
@@ -235,16 +236,17 @@ sub scratch_files {
     }
 }
 
-# { path => state } of the files of a checkout which are not committed as they are.
+# { path => state } of the files of a checkout which are not committed as they are. Git
+# does not ignore what is committed, even if a pattern matches it.
 sub uncommitted {
     my ($root, @paths) = @_;
     my ($code, $text) = git(encode('UTF-8', $root), 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all',
-        '--', map { encode('UTF-8', $_) } @paths);
+        '--ignored', '--', map { encode('UTF-8', $_) } @paths);
     my %state;
     for my $entry (split /\0/, decode('UTF-8', $text)) {
         my ($index, $tree, $name) = $entry =~ /\A(.)(.) (.+)\z/s or next;
         next if "$index$tree" eq 'AD';
-        $state{"$root/$name"} = $index eq '?' || $index eq 'A' ? 'created' : "$index$tree" =~ /D/ ? 'deleted' : 'edited';
+        $state{"$root/$name"} = $index eq '!' ? 'ignored' : $index eq '?' || $index eq 'A' ? 'created' : "$index$tree" =~ /D/ ? 'deleted' : 'edited';
     }
     return \%state;
 }
@@ -295,9 +297,11 @@ sub groups {
     my @groups;
     for my $group (values %group) {
         my @files = sort { $b->{at} cmp $a->{at} || $a->{path} cmp $b->{path} } @{ $group->{files} };
-        if ($group->{kind} ne 'scratch' && @files > $PER_GROUP) {
-            $group->{more} = @files - $PER_GROUP;
-            $#files = $PER_GROUP - 1;
+        if ($group->{kind} ne 'scratch') {
+            # Counted apart, as the ignored ones may be hidden.
+            my %count = (more => 0, moreIgnored => 0);
+            @files = grep { ++$count{ ($_->{state} // '') eq 'ignored' ? 'moreIgnored' : 'more' } <= $PER_GROUP } @files;
+            $group->{$_} = $count{$_} > $PER_GROUP ? $count{$_} - $PER_GROUP : 0 for keys %count;
         }
         $_->{name} = substr $_->{path}, length($group->{root}) + 1 for @files;
         $group->{files} = \@files;

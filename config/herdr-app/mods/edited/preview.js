@@ -17,8 +17,8 @@ const MAX_CHARS = 400_000;
 // it is ended too, unless the editor failed and there is a message to read.
 const EDIT = 'eval "${EDITOR:-vi} \\"\\$1\\"" && case "$(ps -o comm= -p $PPID)" in *sh) kill -HUP $PPID ;; esac';
 
-export const IMAGE = /\.(?:png|jpe?g|gif|webp|svg|bmp|tiff?|heic)$/i;
-export const MARKDOWN = /\.(?:md|markdown)$/i;
+const IMAGE = /\.(?:png|jpe?g|gif|webp|svg|bmp|tiff?|heic)$/i;
+const MARKDOWN = /\.(?:md|markdown)$/i;
 const LANGUAGES = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js", toml: "yaml", yml: "yaml", jsonc: "json", svelte: "html", vue: "html", pl: "perl", pm: "perl", t: "perl", markdown: "md" };
 
 export class Preview {

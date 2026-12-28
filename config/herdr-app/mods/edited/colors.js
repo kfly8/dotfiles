@@ -23,15 +23,19 @@ export function scheme() {
   };
 }
 
+// What a Lua script of this mod prints as JSON in the person's Neovim. Fails without it.
+export async function neovim(script, env = []) {
+  const result = await exec("/usr/bin/env", [
+    ...env, "nvim", "--headless", "--cmd", "set eventignore=all", "-c", `luafile ${appHome()}/mods/edited/${script}`, "-c", "qa!",
+  ], { timeout: 15_000 });
+  return JSON.parse(result.stdout.slice(result.stdout.indexOf("{")));
+}
+
 // Asks Neovim for its colors, and how it highlights these files (what colors.lua gets
 // and prints), if any. Null if it cannot tell. The scheme is kept for scheme().
 export async function askNeovim(files) {
   try {
-    const result = await exec("/usr/bin/env", [
-      ...(files ? [`EDITED_FILES=${JSON.stringify(files)}`] : []),
-      "nvim", "--headless", "--cmd", "set eventignore=all", "-c", `luafile ${appHome()}/mods/edited/colors.lua`, "-c", "qa!",
-    ], { timeout: 15_000 });
-    const colors = JSON.parse(result.stdout.slice(result.stdout.indexOf("{")));
+    const colors = await neovim("colors.lua", files ? [`EDITED_FILES=${JSON.stringify(files)}`] : []);
     if (JSON.stringify(colors.scheme) !== JSON.stringify(shared(SCHEME))) setShared(SCHEME, colors.scheme);
     return colors;
   } catch {
