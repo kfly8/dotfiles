@@ -35,7 +35,7 @@ my $STATE    = $ENV{HERDR_ARTIFACTS_STATE}
 my $PAGES    = dirname($STATE) . '/pages';
 my $SESSIONS = $ENV{HERDR_ARTIFACTS_SESSIONS} // "$ENV{HOME}/.claude/sessions";
 # Raise this to read every transcript again after what is read from them changed.
-my $VERSION  = 5;
+my $VERSION  = 8;
 my $MAX_ASSET = 4 * 1024 * 1024;
 
 my $PUBLISH = qr/publish_files|publish_version|edit_version|create_from_type|delete_artifact/;
@@ -306,11 +306,33 @@ sub excerpt {
     return length $text > 200 ? substr($text, 0, 200) . '…' : $text;
 }
 
-# The recap of a thread, and the instruction given after it.
+# The state of a /goal. Claude Code notes the goal when it is set (a "sentinel",
+# repeated now and then), every time it is judged, and when it is cleared (met
+# and sentinel at once).
+sub scan_goal {
+    my ($thread, $status, $at) = @_;
+    my $condition = excerpt($status->{condition} // return);
+    if ($status->{met} && $status->{sentinel}) {
+        delete $thread->{goal};
+        return;
+    }
+    my $old  = $thread->{goal};
+    my $goal = $old && $old->{condition} eq $condition ? $old : { condition => $condition };
+    $goal->{state}  = $status->{met} ? 'met' : 'active';
+    $goal->{at}     = $at;
+    $goal->{reason} = excerpt($status->{reason}) if defined $status->{reason};
+    $thread->{goal} = $goal;
+}
+
+# The recap of a thread, the instruction given after it, and its goal.
 sub scan_status {
     my ($state, $line) = @_;
     my $recap = index($line, '"subtype":"away_summary"') >= 0;
-    return unless $recap || index($line, '"type":"last-prompt"') >= 0;
+    return
+        unless $recap
+        || index($line, '"type":"last-prompt"') >= 0
+        || index($line, '"type":"goal_status"') >= 0
+        || index($line, 'Goal paused') >= 0;
     my $entry = eval { $json->decode($line) } // return;
     my $session = $entry->{sessionId} // return;
     my $thread  = $state->{threads}{$session} //= {};
@@ -320,12 +342,21 @@ sub scan_status {
         $thread->{recap_at} = $entry->{timestamp};
         delete $thread->{prompted};
     }
+    elsif (($entry->{type} // '') eq 'attachment' && ($entry->{attachment}{type} // '') eq 'goal_status') {
+        scan_goal($thread, $entry->{attachment}, $entry->{timestamp}) unless $entry->{isSidechain};
+    }
+    elsif (($entry->{subtype} // '') eq 'informational' && ($entry->{content} // '') =~ /\AGoal paused/) {
+        $thread->{goal}{state} = 'paused' if $thread->{goal};
+    }
     elsif (($entry->{type} // '') eq 'last-prompt') {
         my $prompt = excerpt($entry->{lastPrompt} // return);
         # The same prompt is written again and again.
         return if $prompt eq ($thread->{prompt} // '');
         $thread->{prompt}   = $prompt;
         $thread->{prompted} = 1;
+        # A message makes a paused goal go on.
+        my $goal = $thread->{goal};
+        $goal->{state} = 'active' if $goal && $goal->{state} eq 'paused';
     }
 }
 
@@ -466,6 +497,8 @@ sub main {
     if (($state->{version} // 0) != $VERSION) {
         delete @$state{qw(offsets pending)};
         $_->{page_at} = '' for values %{ $state->{items} // {} };
+        # Read again from the start, so that nothing stale is kept.
+        delete $_->{goal} for values %{ $state->{threads} // {} };
         $state->{version} = $VERSION;
     }
     my @files;
@@ -487,6 +520,7 @@ sub main {
         $session->{title} //= $thread->{custom} // $thread->{ai};
         $session->{recap}    = $thread->{recap};
         $session->{recap_at} = $thread->{recap_at};
+        $session->{goal}     = $thread->{goal};
         # Only what the recap does not know yet.
         $session->{prompt} = $thread->{prompted} ? $thread->{prompt} : undef;
         my $newer = ($thread->{reply_at} // '') gt ($thread->{recap_at} // '');

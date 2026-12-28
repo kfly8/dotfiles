@@ -114,5 +114,31 @@ my $thread = do {
 is $thread->{recap}, '目的は色決めです。', 'the recap, without the hint';
 is $thread->{prompt}, '次は 形 を', 'the instruction after the recap, without the quote';
 ok $thread->{prompted}, 'which the recap does not know yet';
+ok !exists $thread->{goal}, 'a message does not make a goal';
+
+sub goal_status {
+    return {
+        type => 'attachment', sessionId => 's2', timestamp => '2026-01-05T00:00:00Z',
+        attachment => { type => 'goal_status', condition => 'CI を通す', @_ },
+    };
+}
+
+sub goal {
+    items();
+    open my $fh, '<:raw', "$dir/state.json" or die $!;
+    local $/;
+    return $json->decode(<$fh>)->{threads}{s2}{goal};
+}
+
+append(goal_status(met => \0, sentinel => \1));
+is goal()->{state}, 'active', 'a goal which is set';
+append(goal_status(met => \0, reason => 'テストが落ちている'));
+is goal()->{reason}, 'テストが落ちている', 'why it is not met yet';
+append({ type => 'system', subtype => 'informational', sessionId => 's2', content => 'Goal paused · send a message' });
+is goal()->{state}, 'paused', 'a paused goal';
+append(goal_status(met => \1, reason => '通った'));
+is goal()->{state}, 'met', 'a met goal';
+append(goal_status(met => \1, sentinel => \1));
+is goal(), undef, 'a cleared goal is gone';
 
 done_testing;

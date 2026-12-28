@@ -12,6 +12,8 @@ const HIDDEN_REFRESH_MS = 60_000;
 const TEXT = 15; // px before zoom: this is read, not glanced at
 const LINE = "24px"; // a bare number would be a multiplier
 const SMALL = 13;
+const MET_FOR_MS = 24 * 60 * 60_000; // how long a met goal stays
+const GOALS = { active: ["進行中", "working"], paused: ["一時停止", "blocked"], met: ["達成", "done"] };
 const RAIL = 160; // narrower than this, the sidebar is folded and has no room for text
 
 const LABELS = { blocked: "返事待ち", done: "完了・未読", working: "作業中", idle: "待機" };
@@ -102,6 +104,25 @@ export default class Threads extends View {
       .child(label);
   }
 
+  // The /goal of the thread, and why it is not met yet.
+  goal(goal) {
+    if (!goal || (goal.state === "met" && !(Date.now() - Date.parse(goal.at) < MET_FOR_MS))) return null;
+    const t = theme();
+    const [label, color] = GOALS[goal.state] ?? GOALS.active;
+    return v_flex()
+      .gap(4)
+      .px(10)
+      .py(8)
+      .rounded(6)
+      .border(1)
+      .border_color(t[color])
+      .child(div().text_size(SMALL).font_semibold().text_color(t[color]).child(`ゴール · ${label}`))
+      .child(div().text_size(TEXT).line_height(LINE).child(goal.condition))
+      .when(goal.state !== "met" && !!goal.reason, (el) => el
+        .child(div().text_size(SMALL).font_semibold().text_color(t.muted).child("まだ達成していない理由"))
+        .child(div().text_size(TEXT).line_height(LINE).child(goal.reason)));
+  }
+
   // What the thread was doing: the recap, then what was said after it.
   card(thread, jump) {
     const t = theme();
@@ -110,6 +131,8 @@ export default class Threads extends View {
       v_flex().gap(2)
         .child(div().text_size(SMALL).font_semibold().text_color(t.muted).child(label))
         .child(text(body));
+
+    const goal = this.goal(thread.goal);
 
     return v_flex()
       .id(`thread-${thread.terminal}`)
@@ -129,6 +152,7 @@ export default class Threads extends View {
               .text_size(SMALL).font_semibold().child(LABELS[thread.status])))
           .child(div().flex_1().min_w(0).truncate().text_size(TEXT).font_semibold().child(thread.title ?? ""))
           .child(div().flex_none().text_size(SMALL).text_color(t.muted).child(thread.recap_at ? ago(thread.recap_at) : "")))
+      .when(!!goal, (el) => el.child(goal))
       .when(!!thread.recap, (el) => el.child(text(thread.recap)))
       .when(!!thread.prompt, (el) => el.child(after(thread.recap ? "そのあとの指示" : "最後の指示", thread.prompt)))
       .when(!!thread.reply, (el) => el.child(after(thread.recap ? "そのあとの返答" : "最後の返答", thread.reply)));
