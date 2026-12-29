@@ -1,5 +1,6 @@
 #!/usr/bin/env perl
-# Show a page copied by collect.pl in a window of its own (see viewer.swift).
+# Show a page in a window of its own, for the mods, which cannot show HTML. It is an
+# artifact, copied by the collect.pl of that mod, or one on a server of this machine.
 #
 #   view.pl build         build the viewer, unless that is done
 #   view.pl open REQUEST  and open a page: the JSON viewer.swift takes
@@ -11,7 +12,7 @@ use warnings;
 use Digest::SHA qw(sha1_hex);
 use Fcntl qw(LOCK_EX);
 use File::Basename qw(dirname);
-use File::Path qw(make_path);
+use File::Path qw(make_path remove_tree);
 use FindBin;
 use JSON::PP ();
 use POSIX ();
@@ -28,9 +29,11 @@ sub slurp {
     return scalar <$fh>;
 }
 
-# The path of the viewer built from the source as it is now.
+# The path of the viewer built from the source as it is now. Its own name stays the
+# same, as macOS keeps the cookies of what it shows under that.
 sub build {
-    my $viewer = "$STATE/viewer-" . substr sha1_hex(slurp($SOURCE)), 0, 12;
+    my $folder = "$STATE/viewer-" . substr sha1_hex(slurp($SOURCE)), 0, 12;
+    my $viewer = "$folder/herdr-viewer";
     return $viewer if -x $viewer;
     make_path($STATE);
     # A click can come while it is being built.
@@ -39,9 +42,10 @@ sub build {
     return $viewer if -x $viewer;
     # Without the tools swiftc would ask the person to install them.
     system('/usr/bin/xcode-select -p >/dev/null 2>&1') == 0 or die "no developer tools\n";
+    remove_tree(glob "$STATE/viewer-*");
+    make_path($folder);
     my $output = `/usr/bin/swiftc -O -o '$viewer.new' '$SOURCE' 2>&1`;
     die "swiftc: $output\n" if $?;
-    unlink grep { $_ ne "$viewer.new" } glob "$STATE/viewer-*";
     rename "$viewer.new", $viewer or die "$viewer: $!\n";
     return $viewer;
 }
@@ -66,7 +70,7 @@ sub main {
     return if $what eq 'build';
 
     $request = $json->decode($request);
-    $request->{page} = complete($request->{page});
+    $request->{page} = complete($request->{page}) if defined $request->{page};
     my $pid = fork // die "fork: $!\n";
     return if $pid;
     # On its own, as the app waits for the output of what it runs.

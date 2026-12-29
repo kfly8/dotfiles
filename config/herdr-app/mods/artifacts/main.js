@@ -3,7 +3,7 @@
 //
 // As a panel (props.part "panel") it follows the thread of the shown tab. A row opens
 // the page in a window of its own, in front of the app, as a mod cannot show HTML
-// (view.pl). Where that cannot be built, and for a page of which no copy is left, there
+// (lib/view.pl). Where that cannot be built, and for a page of which no copy is left, there
 // is a dialog instead, with a picture of the page (render.pl). As an overlay that
 // replaces the list.
 //
@@ -17,6 +17,7 @@ import {
   setBadge, notify, theme, settings, focused, agents, window, checking,
 } from "herdr";
 
+const VIEW = "../../lib/view.pl"; // from the folder this mod is linked to
 const DONE = "artifacts.done";
 const PREVIEWS = "artifact-previews";
 const TICK_MS = 5_000;
@@ -58,7 +59,7 @@ export default class Artifacts extends View {
     if (given.item) this.items = [given.item];
     if (checking()) return;
     // So that the first click does not have to wait for it. That one tells of a failure.
-    if (this.panel) cx.spawn(() => script("view.pl", ["build"]).catch(() => {}));
+    if (this.panel) cx.spawn(() => script(VIEW, ["build"]).catch(() => {}));
     cx.timer.every(TICK_MS, (cx) => this.tick(cx));
     this.preview(cx);
     this.refresh(cx);
@@ -174,7 +175,7 @@ export default class Artifacts extends View {
     const request = { page, title, url, terminal: this.terminalOf(thread), zoom, dark };
     cx.spawn(async (cx) => {
       try {
-        await script("view.pl", ["open", JSON.stringify(request)]);
+        await script(VIEW, ["open", JSON.stringify(request)]);
       } catch {
         this.openDetail(item, cx);
       }

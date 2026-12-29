@@ -1,18 +1,19 @@
 // A window which shows a page the way a browser does, in front of Herdr. A Herdr mod
 // cannot show HTML itself. view.pl builds and starts this.
 //
-//   viewer '{"page": file, "title": ..., "url": ..., "terminal": ..., "zoom": 1, "dark": true}'
+//   herdr-viewer '{"page": file, "url": ..., "title": ..., "terminal": ..., "zoom": 1, "dark": true}'
 //
-// Everything but the page is optional. Links open in the browser of the person. Esc or
-// ⌘W closes the window, and opening another page replaces it.
+// It shows the page, a file. Without one it shows the url, on a server of this machine,
+// and one can move around there. Links to elsewhere open in the browser of the person.
+// Esc or ⌘W closes the window, and opening another page replaces it.
 
 import AppKit
 import WebKit
 
 struct Request: Decodable {
-  var page: String
-  var title: String?
+  var page: String?
   var url: String?
+  var title: String?
   var terminal: String?
   var zoom: Double?
   var dark: Bool?
@@ -25,6 +26,8 @@ let escape: UInt16 = 53
 final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
   let request: Request
   let web = WKWebView()
+  var address: NSKeyValueObservation?
+  var failed: URL?
   let window = NSWindow(
     contentRect: .zero, styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
 
@@ -45,11 +48,16 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     web.uiDelegate = self
     web.pageZoom = request.zoom ?? 1
     web.allowsMagnification = true
+    web.allowsBackForwardNavigationGestures = true
     web.isInspectable = true
-    let page = URL(fileURLWithPath: request.page)
-    web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+    window.title = request.title ?? ""
+    if let page = request.page.map(URL.init(fileURLWithPath:)) {
+      web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+    } else if let url = request.url.flatMap(URL.init(string:)) {
+      address = web.observe(\.url) { [weak self] _, _ in MainActor.assumeIsolated { self?.showAddress() } }
+      web.load(URLRequest(url: url))
+    }
 
-    window.title = request.title ?? page.lastPathComponent
     window.isReleasedWhenClosed = false
     window.contentView = web
     window.addTitlebarAccessoryViewController(buttons())
@@ -63,6 +71,11 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
       self.window.close()
       return nil
     }
+  }
+
+  func showAddress() {
+    let address = (failed ?? web.url)?.absoluteString ?? ""
+    window.subtitle = address.replacingOccurrences(of: "^https?://", with: "", options: .regularExpression)
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -120,19 +133,25 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
       ("コピー", #selector(NSText.copy(_:)), "c"), ("ペースト", #selector(NSText.paste), "v"), ("すべてを選択", #selector(NSText.selectAll), "a"),
     ], to: nil)
     add("表示", [
-      ("再読み込み", #selector(reload), "r"), ("拡大", #selector(zoomIn), "+"), ("拡大 ", #selector(zoomIn), "="),
+      ("戻る", #selector(goBack), "["), ("進む", #selector(goForward), "]"), ("再読み込み", #selector(reload), "r"),
+      ("拡大", #selector(zoomIn), "+"), ("拡大 ", #selector(zoomIn), "="),
       ("縮小", #selector(zoomOut), "-"), ("元の大きさ", #selector(zoomReset), "0"),
     ], to: self)
     return main
   }
 
-  @objc func reload() { web.reload() }
+  @objc func goBack() { web.goBack() }
+  @objc func goForward() { web.goForward() }
+  @objc func reload() {
+    if let failed { web.load(URLRequest(url: failed)) } else { web.reload() }
+  }
   @objc func zoomIn() { web.pageZoom *= 1.1 }
   @objc func zoomOut() { web.pageZoom /= 1.1 }
   @objc func zoomReset() { web.pageZoom = request.zoom ?? 1 }
 
   @objc func openInBrowser() {
-    if let url = request.url.flatMap(URL.init(string:)) { NSWorkspace.shared.open(url) }
+    let shown = request.page == nil ? failed ?? web.url : nil
+    if let url = shown ?? request.url.flatMap(URL.init(string:)) { NSWorkspace.shared.open(url) }
   }
 
   @objc func showThread() {
@@ -151,10 +170,18 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     if let url, ["http", "https", "mailto"].contains(url.scheme) { NSWorkspace.shared.open(url) }
   }
 
-  // The page itself and its anchors stay here.
+  // The site the window was opened for, by host and port.
+  func isOwn(_ url: URL?) -> Bool {
+    guard request.page == nil, let own = request.url.flatMap(URL.init(string:)), let url else { return false }
+    return url.host == own.host && url.port == own.port
+  }
+
+  // The page itself and its anchors stay here, and so does its site if it is a live one.
+  // That may also send the person elsewhere and back, to sign in.
   func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
     let url = action.request.url
-    if action.targetFrame?.isMainFrame != false, let scheme = url?.scheme, !["file", "about"].contains(scheme) {
+    let stays = isOwn(url) || request.page == nil && action.navigationType != .linkActivated
+    if !stays, action.targetFrame?.isMainFrame != false, let scheme = url?.scheme, !["file", "about"].contains(scheme) {
       if action.navigationType == .linkActivated { openOutside(url) }
       decisionHandler(.cancel)
     } else {
@@ -164,8 +191,42 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
 
   // target="_blank" and window.open()
   func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-    openOutside(action.request.url)
+    if isOwn(action.request.url) { webView.load(action.request) } else { openOutside(action.request.url) }
     return nil
+  }
+
+  func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    if webView.url?.scheme != "about" { failed = nil }
+    if request.page == nil { showAddress() }
+  }
+
+  // The server may have been stopped.
+  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    let error = error as NSError
+    guard error.domain == NSURLErrorDomain, error.code != NSURLErrorCancelled else { return }
+    failed = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? request.url.flatMap(URL.init(string:))
+    let reason = error.localizedDescription.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+    webView.loadHTMLString("""
+      <!DOCTYPE html><meta charset="utf-8"><style>:root { color-scheme: light dark } body { font: 15px/1.7 system-ui; margin: 3em }</style>
+      <h3>ページを開けませんでした</h3><p>\(reason)</p><p>サーバーが動いているか確かめて、⌘R で読み直してください。</p>
+      """, baseURL: nil)
+  }
+
+  // Servers of this machine sign their certificates themselves.
+  func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+    let host = challenge.protectionSpace.host
+    if let trust = challenge.protectionSpace.serverTrust, ["localhost", "127.0.0.1", "::1"].contains(host) || host.hasSuffix(".localhost") {
+      completionHandler(.useCredential, URLCredential(trust: trust))
+    } else {
+      completionHandler(.performDefaultHandling, nil)
+    }
+  }
+
+  func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
+    let panel = NSOpenPanel()
+    panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+    panel.canChooseDirectories = parameters.allowsDirectories
+    completionHandler(panel.runModal() == .OK ? panel.urls : nil)
   }
 
   func ask(_ message: String, cancel: Bool) -> Bool {
@@ -187,9 +248,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
 }
 
 guard CommandLine.arguments.count == 2,
-  let request = try? JSONDecoder().decode(Request.self, from: Data(CommandLine.arguments[1].utf8))
+  let request = try? JSONDecoder().decode(Request.self, from: Data(CommandLine.arguments[1].utf8)),
+  request.page != nil || request.url != nil
 else {
-  FileHandle.standardError.write(Data("usage: viewer '{\"page\": file, ...}'\n".utf8))
+  FileHandle.standardError.write(Data("usage: herdr-viewer '{\"page\": file, \"url\": ..., ...}'\n".utf8))
   exit(2)
 }
 

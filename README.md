@@ -66,7 +66,7 @@ The panels also work when some of this is missing:
 
 | Needs | For | Without it |
 | --- | --- | --- |
-| Developer tools of Apple | opening an artifact as a live page: they build its window (`viewer.swift`) | a picture of the page, drawn by Google Chrome |
+| Developer tools of Apple | opening an artifact, or a page on a local server, in a window in front of the app: they build it (`lib/viewer.swift`) | a picture of the artifact, drawn by Google Chrome, and the browser for the page |
 | `gh`, signed in | the titles, states and diffs of pull requests | only their numbers |
 | Neovim with its plugins | the file icons, and the colors of previews | those of the app |
 
