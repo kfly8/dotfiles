@@ -39,6 +39,7 @@ brew "re2c"
 brew "bison"
 
 brew "uv" # to install MCP servers
+brew "miyagawa/tap/caravan"
 
 brew "postgresql@14"
 brew "mysql@8.0"
