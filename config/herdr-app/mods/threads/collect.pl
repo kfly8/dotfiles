@@ -3,6 +3,8 @@
 #
 #   live:  terminal => { id, title, goal, recap, recap_at, prompt, reply, reply_at,
 #                        pages: [{ url, text, at }] }
+#          or with the argument "said":
+#          { id, title, said: [{ text, short, at }] }
 #   watch: the folders to watch for a change of it
 #   files, whole: what matters in those folders, see follow.js
 #
@@ -13,6 +15,9 @@
 # "pages" are those on servers of this machine which the replies of the thread name,
 # the last ones first: what it wants to be looked at. They are listed as long as the
 # server runs, and if it is not one of another running thread, on the same port.
+#
+# "said" is what the person has said, the last message first. What is pasted into a
+# message is only hinted at.
 #
 # Only the transcripts of the running threads are read, and only what was added
 # since the last time: the state file keeps how far each one was read.
@@ -29,8 +34,11 @@ use LocalServers qw(local_pages port_of servers);
 
 my $STATE   = $ENV{HERDR_THREADS_STATE} // "$ENV{HOME}/.local/state/herdr-threads/state.json";
 # Raise this to read the transcripts again after what is read from them changed.
-my $VERSION = 2;
-my $MAX_PAGES = 30;    # remembered per thread
+my $VERSION = 3;
+# Remembered per thread.
+my $MAX_PAGES = 30;
+my $MAX_SAID  = 200;
+my $MAX_TEXT  = 2000;    # characters of a message
 
 # Transcripts are large. Only a line holding one of these is decoded.
 my @MARKS = (
@@ -116,6 +124,48 @@ sub read_reply {
     return 1;
 }
 
+# What the person said in this entry, or undef. A message can also be that of a program
+# or of another agent. One sent while the agent works becomes an attachment.
+sub said_in {
+    my ($entry) = @_;
+    return if $entry->{isSidechain} || $entry->{isMeta};
+    my $type = $entry->{type} // '';
+    my ($from, $content) =
+          $type eq 'user' ? ($entry->{origin}, $entry->{message}{content})
+        : $type eq 'attachment' && ($entry->{attachment}{type} // '') eq 'queued_command'
+        ? ($entry->{attachment}{origin}, $entry->{attachment}{prompt})
+        :   return;
+    $content = join "\n", map { $_->{text} // '' } grep { ref $_ eq 'HASH' && ($_->{type} // '') eq 'text' } @$content
+        if ref $content eq 'ARRAY';
+    return unless defined $content && !ref $content;
+    my $human = ref $from eq 'HASH' && ($from->{kind} // '') eq 'human';
+
+    if ($content =~ /\A\s*<command-(?:name|message)>/) {
+        my ($name) = $content =~ m{<command-name>\s*(.*?)\s*</command-name>}s or return;
+        my ($args) = $content =~ m{<command-args>\s*(.*?)\s*</command-args>}s;
+        # The commands of Claude Code itself are not marked as said by the person.
+        # Most of them, like /model, only set something.
+        return unless $human || $name eq '/goal' && length($args // '');
+        return join ' ', $name, grep { length } $args // '';
+    }
+    return $human ? $content : undef;
+}
+
+sub read_said {
+    my ($thread, $line) = @_;
+    my $entry = eval { $json->decode($line) } // return;
+    my $text  = said_in($entry) // return;
+    $text =~ s{<pasted_content\b[^>]*>\s*(.*?)\s*</pasted_content\b[^>]*>}{
+        my ($first, @more) = split /\n/, $1;
+        '[貼り付け ' . (1 + @more) . ' 行: ' . substr($first // '', 0, 60) . ']';
+    }gse;
+    $text =~ s/\A\s+|\s+\z//g;
+    return if $text eq '';
+    $text = substr($text, 0, $MAX_TEXT) . '…' if length $text > $MAX_TEXT;
+    push @{ $thread->{said} }, { text => $text, at => $entry->{timestamp} };
+    shift @{ $thread->{said} } if @{ $thread->{said} } > $MAX_SAID;
+}
+
 # The pages the last message of a turn names. What is said in between is not a report.
 sub read_pages {
     my ($thread, $line) = @_;
@@ -165,6 +215,8 @@ sub read_transcript {
             read_line($thread, $line);
             last;
         }
+        read_said($thread, $line)
+            if $line =~ /"type":"(?:user|queued_command)"/ && $line =~ /"kind":"human"|<command-name>/;
         if (index($line, '"type":"assistant"') >= 0 && index($line, '"type":"text"') >= 0) {
             push @replies, $line;
             shift @replies if @replies > 5;
@@ -178,6 +230,8 @@ sub read_transcript {
 }
 
 sub main {
+    my ($part)  = @_;
+    my $said    = ($part // '') eq 'said';
     my $state   = load_state($STATE, $VERSION);
     my $live    = live_sessions();
     my %watch   = (sessions_dir() => 1);
@@ -192,6 +246,10 @@ sub main {
         my $thread = $state->{threads}{$id} //= {};
         $changed = 1 if read_transcript($thread, $path);
         $session->{title} //= $thread->{custom} // $thread->{ai};
+        if ($said) {
+            $session->{said} = [ map { { %$_, short => excerpt($_->{text}) } } reverse @{ $thread->{said} // [] } ];
+            next;
+        }
         $session->{$_} = $thread->{$_} for qw(goal recap recap_at);
         $session->{pages} = $thread->{pages} // [];
         $session->{prompt} = $thread->{prompt} if $thread->{prompted};
@@ -204,4 +262,4 @@ sub main {
     print $json->encode({ live => $live, watch => [ sort keys %watch ], whole => [ sessions_dir() ], files => \@files }), "\n";
 }
 
-main();
+main(@ARGV);

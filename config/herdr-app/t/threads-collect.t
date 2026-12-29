@@ -32,7 +32,7 @@ sub spew {
 sub append { spew('>>', $transcript, join '', map { $json->encode({ sessionId => 's1', %$_ }) . "\n" } @_) }
 
 sub collect {
-    open my $fh, '-|', $^X, $script or die $!;
+    open my $fh, '-|', $^X, $script, @_ or die $!;
     local $/;
     my $out = <$fh>;
     close $fh or die "collect.pl failed\n";
@@ -137,6 +137,38 @@ subtest 'pages on servers of this machine' => sub {
     is_deeply $say->($one, "起動を待つ: $base/wait", 'tool_use')->[0][0], "$base/", 'only what a report says';
     is_deeply $say->($two, "$base/settings"),
         [ [ "$base/settings", '設定', $two ], [ "$base/", '一覧', $one ] ], 'the last one first, each once';
+};
+
+subtest 'what the person said' => sub {
+    is_deeply collect('said')->{live}{t1}{said}, [], 'nothing yet';
+    my $human = { origin => { kind => 'human' } };
+    my $said  = sub {
+        my ($at, $content, @more) = @_;
+        append({ type => 'user', timestamp => $at, message => { content => $content }, @more });
+        return [ map { $_->{text} } @{ collect('said')->{live}{t1}{said} } ];
+    };
+    is_deeply $said->('01', "> 引用\n**はい**\n\n次も", %$human), ["> 引用\n**はい**\n\n次も"], 'as it was written';
+    is collect('said')->{live}{t1}{said}[0]{short}, 'はい 次も', 'and in short';
+    is_deeply $said->('02', [ { type => 'text', text => '[Image #1] これ' }, { type => 'image' } ], %$human)->[0],
+        '[Image #1] これ', 'the last one first';
+    is $said->('03', qq{これは?\n<pasted_content id="a1">\n一行目\n二行目\n</pasted_content id="a1">\n}, %$human)->[0],
+        "これは?\n[貼り付け 2 行: 一行目]", 'a hint of what was pasted';
+    append({ type => 'attachment', timestamp => '04',
+        attachment => { type => 'queued_command', prompt => '途中で', origin => { kind => 'human' } } });
+
+    my $command = sub { "<command-name>$_[0]</command-name>\n<command-message>x</command-message>\n<command-args>$_[1]</command-args>" };
+    is_deeply $said->('05', $command->('/goal', 'CI を通す')), [ '/goal CI を通す', '途中で', "これは?\n[貼り付け 2 行: 一行目]",
+        '[Image #1] これ', "> 引用\n**はい**\n\n次も" ], 'also while the agent works, and a goal';
+    my $skill = "<command-message>x</command-message>\n<command-name>/polish</command-name>";
+    is $said->('06', $skill, %$human)->[0], '/polish', 'a skill';
+
+    $said->('07', $command->('/model', 'opus'));
+    $said->('07', '<task-notification>', origin => { kind => 'task-notification' });
+    $said->('07', '別のエージェント', origin => { kind => 'peer' });
+    $said->('07', '要約');
+    $said->('07', '下請けへ', %$human, isSidechain => JSON::PP::true);
+    is scalar @{ $said->('07', 'メタ', %$human, isMeta => JSON::PP::true) }, 6, 'nothing else';
+    is thread()->{said}, undef, 'only when asked for';
 };
 
 subtest 'nothing is written when nothing changed' => sub {

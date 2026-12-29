@@ -39,6 +39,7 @@ For macOS.
 | Pull requests | its pull requests, with their diffs |
 | Artifacts | the artifacts it has published, and what they ask to confirm |
 | サマリー | what each running thread is up to, and the pages on local servers it wants to be looked at, at the bottom of the sidebar |
+| 自分の発言 | what you have said in the thread, the last message first, below the summary |
 
 After the steps above:
 

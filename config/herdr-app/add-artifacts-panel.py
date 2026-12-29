@@ -3,9 +3,9 @@
 
 The layouts Herdr ships are read only, so "main" is cloned to "main-artifacts"
 and panels are added to the clone: the edited files, the pull requests and the
-artifacts on the right, the summaries at the bottom of the sidebar. A clone does not
-receive the changes Herdr makes to "main"; `herdr-app do layout.switch --name main`
-goes back.
+artifacts on the right, the summaries and what was said at the bottom of the sidebar. A
+clone does not receive the changes Herdr makes to "main"; `herdr-app do layout.switch
+--name main` goes back.
 
 The app has to be running. Running this again changes nothing.
 """
@@ -24,7 +24,10 @@ PANELS = [
     ("pulls-panel", 0.8, {"mod": "edited", "props": {"part": "pulls"}}),
     ("artifacts-list", 1, {"mod": "artifacts", "props": {"part": "panel"}}),
 ]
-THREADS = "threads-panel"
+SIDEBAR = [
+    ("threads-panel", 1.2, {"mod": "threads"}),
+    ("said-panel", 0.9, {"mod": "threads", "props": {"part": "said"}}),
+]
 
 home = Path(os.environ.get("HERDR_APP_HOME", "~/.config/herdr-app")).expanduser()
 path = home / "layouts" / f"{LAYOUT}.json"
@@ -47,10 +50,10 @@ if not path.exists():
 layout = json.loads(path.read_text())
 sheet = find(layout, "sheet")
 lists = find(layout, "sidebar-lists")
-if not find(lists, THREADS) or not all(find(sheet, panel) for panel, _, _ in PANELS):
+if not all(find(layout, panel) for panel, _, _ in PANELS + SIDEBAR):
     # Take out what an earlier version of this script added, then add it again.
     sheet["children"] = [c for c in sheet["children"] if c.get("id") != SIDE]
-    lists["children"] = [c for c in lists["children"] if c.get("id") != THREADS]
+    lists["children"] = [c for c in lists["children"] if c.get("id") not in [panel for panel, _, _ in SIDEBAR]]
     sheet["children"].append(
         {
             "id": SIDE,
@@ -72,19 +75,14 @@ if not find(lists, THREADS) or not all(find(sheet, panel) for panel, _, _ in PAN
             ],
         }
     )
-    lists["children"].append(
-        {
-            "id": THREADS,
-            "type": "block",
-            "size": {"weight": 1.2},
-            "min": 90,
-            "content": {"mod": "threads"},
-        }
-    )
+    lists["children"] += [
+        {"id": panel, "type": "block", "size": {"weight": weight}, "min": 90, "content": content}
+        for panel, weight, content in SIDEBAR
+    ]
     # Make the panels follow the "Pane gaps" option like the Files panel does.
     for option in layout.get("options", {}).values():
         for patch in option.get("set", {}).values():
-            for added in (SIDE, THREADS, *(panel for panel, _, _ in PANELS)):
+            for added in (SIDE, *(panel for panel, _, _ in PANELS + SIDEBAR)):
                 patch.pop(added, None)
             if "panel" not in patch:
                 continue
