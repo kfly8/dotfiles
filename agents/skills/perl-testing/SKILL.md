@@ -16,7 +16,7 @@ description: Perl のコードを書く・直す・テストする・調べる�
 - 動かす perl は 5.38 以降(FastCheck だけなら 5.36)。対象のコードは古い版向けでもよい。
 - 入っていない道具は `cpanm Devel::Pinpoint Test2::Mutation Test2::Tools::FastCheck` で入れる。使い方の詳細は `perldoc <モジュール>` で読む。
 - `Devel::Pinpoint` と `Test2::Mutation` は手元の道具なので、`cpanfile` にもコードにも書かない。
-- FastCheck を使うテストは `t/property.t` に分ける。CPAN モジュールでは、先頭に `use Test2::Require::Module 'Test2::Tools::FastCheck';` を書いて、入っていない環境では飛ばす(`cpanfile` には書かない)。アプリでは `cpanfile` の `on test` に足し、この行は書かない。
+- FastCheck を使うテストは `t/property.t` に分ける。CPAN モジュールでは、先頭に `use Test2::Require::Module 'Test2::Tools::FastCheck';` を書いて、入っていない環境では飛ばす(`cpanfile` の `on test` には、FastCheck ではなく `Test2::Suite` を書く)。アプリでは `cpanfile` の `on test` に足し、この行は書かない。
 
 ## 警告・エラーの原因を調べる: Devel::Pinpoint
 
@@ -82,7 +82,7 @@ git diff --merge-base main | test2-mutation --in-diff - -t t/price.t
 test2-mutation lib/Price.pm -t t/price.t
 ```
 
-`-t` は何度でも書ける。変えたコードを通るテストを全部渡す。`git add -N` したファイルは、commit しないなら最後に `git restore --staged lib/Price.pm` で戻す。XS のモジュールでは、ビルドしてから `-b` を付ける。
+リポジトリの一番上で動かす。途中のディレクトリーで動かすなら `git diff --relative` にする。`-t` は何度でも書ける。変えたコードを通るテストを全部渡す。`git add -N` したファイルは、commit しないなら最後に `git restore --staged lib/Price.pm` で戻す。XS のモジュールでは、ビルドしてから `-b` を付ける。
 
 **変異したコードは実際に動く。** ファイルを消す、外部に送る、本番の DB に触るコードには使わない。
 
