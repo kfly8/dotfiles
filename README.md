@@ -11,7 +11,7 @@ For macOS.
    ```
 
 2. Install [Homebrew](https://brew.sh/)
-3. Install Perl 5.44 with mise. `setup.sh` uses its `cpanm` for the modules of the [agent tools](agents/README.md)
+3. Install Perl 5.44 with mise. `setup.sh` installs the modules of the [agent tools](agents/README.md) for it
 
    ```sh
    brew install mise
