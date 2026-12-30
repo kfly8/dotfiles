@@ -110,11 +110,12 @@ test2-mutation lib/Price.pm -t t/price.t
 
 ```sh
 caravan install
-caravan test-deps -j 2          # 特定のモジュールだけなら、最後に名前を書く
-caravan exec -- prove -lr t     # 自分のテスト
-caravan audit                   # 既知の脆弱性
+caravan test-deps -j 1                 # 特定のモジュールだけなら、最後に名前を書く
+caravan exec -- prove -l t/order.t     # 自分のテスト。関係するものだけ動かし、全件は CI に任せる
+caravan audit                          # 既知の脆弱性
 ```
 
+- `-j` を付けないと、CPU の数だけ同時に動く。手元では `-j 1` にする。
 - 失敗したら、表示されたログを読み、上げる前の版でも失敗するかを比べる。もとから失敗するものは、今回の原因ではない。
 - caravan の問題に見えたら、再現する手順をまとめて作者に伝える。本家への投稿は、作者の了承を得てから。
 - 作者が手元で使う `cv` は `caravan` の alias で、エージェントやスクリプトからは使えない。

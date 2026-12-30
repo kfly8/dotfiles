@@ -10,7 +10,7 @@ Shared instructions (`AGENTS.md`), skills and tools for Claude Code and Codex. `
 cd agents && mise exec perl@5.44 -- caravan install --frozen --local
 ```
 
-After upgrading Perl, `caravan test-deps` runs the tests of these modules, the same way.
+After upgrading Perl, run `caravan test-deps -j 1` the same way. It runs the tests of these modules.
 
 To change the modules, edit `cpanfile` and run it without `--frozen`. `caravan update` takes newer versions. Commit `cpanfile.snapshot` and `cpanfile.snapshot.sha256`.
 
