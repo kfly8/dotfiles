@@ -1,6 +1,6 @@
 ---
 name: perl-testing
-description: Perl のコードを書く・直す・テストする・調べるときに使う。警告やエラーの原因の値を Devel::Pinpoint で指し、性質のテスト(property based testing、PBT)を Test2::Tools::FastCheck で書き、テストの漏れを Test2::Mutation(mutation testing)で探す。`.pm`・`.pl`・`.t` を変更するとき、`Use of uninitialized value` や `Can't call method "x" on an undefined value` の原因を調べるとき、Perl のテストを足す・見直すときに読む。
+description: Perl のコードを書く・直す・テストする・調べるときに使う。警告やエラーの原因の値を Devel::Pinpoint で指し、性質のテスト(property based testing、PBT)を Test2::Tools::FastCheck で書き、テストの漏れを Test2::Mutation(mutation testing)で探す。版を上げたあとの依存モジュールを caravan test-deps で確かめる。`.pm`・`.pl`・`.t` を変更するとき、`Use of uninitialized value` や `Can't call method "x" on an undefined value` の原因を調べるとき、Perl のテストを足す・見直すとき、Perl・caravan・依存モジュールの版を上げるときに読む。
 ---
 
 # perl-testing
@@ -10,6 +10,7 @@ description: Perl のコードを書く・直す・テストする・調べる�
 | 警告やエラーの原因は、その行のどの値か | `Devel::Pinpoint` |
 | 思いつかなかった入力でも正しいか | `Test2::Tools::FastCheck` |
 | テストは、コードの間違いに気づけるか | `Test2::Mutation` |
+| 版を上げても、依存モジュールは動くか | `caravan test-deps` |
 
 ## 前提
 
@@ -93,6 +94,30 @@ test2-mutation lib/Price.pm -t t/price.t
 3. 動きが元と同じになる変異なら、そのままにする。
 
 `timeout` は、見つけられた変異に数える。なくすためにコードを書き換えない。`not reached` は、テストが通っていない行。score を 100% にすることは目的にしない。終了コード 1 は、残った変異があるか、指定したモジュールをどのテストも読み込んでいないという意味で、道具の失敗ではない。変異が 0 個なら、何も確かめられていない。
+
+## 版を上げたあとに確かめる: caravan test-deps
+
+`caravan install` は、依存モジュールのテストをせずに入れる。`caravan test-deps` は、そのテストを `cpanfile.snapshot` の版の組み合わせで、いまの Perl と環境で動かす。
+
+使うのは次のとき。自分のコードの不具合は見つからないので、PR のたびには動かさず、CI にも入れない。
+
+- Perl の版を上げた
+- `caravan update` で依存モジュールの版を上げた
+- OS や CPU が変わった
+- caravan 自体を上げた(caravan の問題を早く見つけるため)
+
+`cpanfile` のある場所で、この順に動かす。
+
+```sh
+caravan install
+caravan test-deps -j 2          # 特定のモジュールだけなら、最後に名前を書く
+caravan exec -- prove -lr t     # 自分のテスト
+caravan audit                   # 既知の脆弱性
+```
+
+- 失敗したら、表示されたログを読み、上げる前の版でも失敗するかを比べる。もとから失敗するものは、今回の原因ではない。
+- caravan の問題に見えたら、再現する手順をまとめて作者に伝える。本家への投稿は、作者の了承を得てから。
+- 作者が手元で使う `cv` は `caravan` の alias で、エージェントやスクリプトからは使えない。
 
 ## 進め方
 
