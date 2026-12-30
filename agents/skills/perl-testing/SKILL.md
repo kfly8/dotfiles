@@ -53,7 +53,7 @@ Use of uninitialized value in concatenation (.) or string at app.pl line 4.
 - どんな入力でも例外にならない、結果が決まった範囲に収まる
 
 ```perl
-use v5.38;
+use v5.36;
 use Test2::V0;
 use Test2::Tools::FastCheck;
 
@@ -72,15 +72,17 @@ done_testing;
 
 ## テストの漏れを探す: Test2::Mutation
 
-コードを少しずつ間違えさせて、テストが落ちるかを見る。コードかテストを変えたら、変えた行に絞って動かす。全体では時間がかかる。
+コードを少しずつ間違えさせて、テストが落ちるかを見る。全体では時間がかかるので、絞って動かす。コードを変えたら、変えた行だけ。テストだけを変えたら、差分ではなく、そのテストが確かめるモジュールを指定する(テストの差分からは変異が作られず、何も試さずに終了コード 0 になる)。
 
 ```sh
-git add -N lib/Price.pm    # まだ add していない新しいファイルは、差分に出ないので先に
+# 変えた行だけ。まだ add していない新しい .pm は差分に出ないので、先に git add -N lib/Price.pm
 git diff --merge-base main | test2-mutation --in-diff - -t t/price.t
-test2-mutation lib/Price.pm -t t/price.t    # 1 つのモジュールだけ
+
+# 1 つのモジュールだけ
+test2-mutation lib/Price.pm -t t/price.t
 ```
 
-`-t` は何度でも書ける。変えたコードを通るテストを全部渡す。`git add -N` したファイルは、commit しないなら最後に `git restore --staged` で戻す。XS のモジュールでは、ビルドしてから `-b` を付ける。
+`-t` は何度でも書ける。変えたコードを通るテストを全部渡す。`git add -N` したファイルは、commit しないなら最後に `git restore --staged lib/Price.pm` で戻す。XS のモジュールでは、ビルドしてから `-b` を付ける。
 
 **変異したコードは実際に動く。** ファイルを消す、外部に送る、本番の DB に触るコードには使わない。
 
@@ -90,7 +92,7 @@ test2-mutation lib/Price.pm -t t/price.t    # 1 つのモジュールだけ
 2. その条件が要らないコードなら、消す。
 3. 動きが元と同じになる変異なら、そのままにする。
 
-`timeout` は、見つけられた変異に数える。なくすためにコードを書き換えない。`not reached` は、テストが通っていない行。score を 100% にすることは目的にしない。終了コード 1 は「残った変異がある」という意味で、道具の失敗ではない。
+`timeout` は、見つけられた変異に数える。なくすためにコードを書き換えない。`not reached` は、テストが通っていない行。score を 100% にすることは目的にしない。終了コード 1 は、残った変異があるか、指定したモジュールをどのテストも読み込んでいないという意味で、道具の失敗ではない。変異が 0 個なら、何も確かめられていない。
 
 ## 進め方
 
