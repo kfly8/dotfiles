@@ -10,6 +10,5 @@ brew bundle
 sh ./create-links.sh
 
 # CPAN modules for the agent tools (agents/bin), pinned in agents/cpanfile.snapshot.
-# Rerun `carmel install` in agents/ after upgrading Perl.
-cpanm -q -n Carmel
-(cd agents && carmel install)
+# Rerun this after upgrading Perl.
+(cd agents && mise exec perl@5.44 -- caravan install --frozen --local)
