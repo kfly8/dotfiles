@@ -28,3 +28,5 @@
 
 - 出力を絞る道具は `~/.agents/bin/` にある(一覧は `agent-tools`、使い方は `<道具> --help`)。次の場面では先に使う: 長い TS/JS・Markdown を `cat`・`sed` で読む前に `outline`、何ファイルもある差分を `git diff` で読む前に `diff-brief`、多くのファイルに当たりそうな `rg` の代わりに `rg-brief`、CI のログは `ci-failures`、PR の状態は `pr-status`、CI 待ちは `pr-wait`(PR がなければ `ci-wait`)
   - 同じ読み方や加工を繰り返した、または出力が長すぎて要らない部分が多かったときは、道具を足す・直す案を、作業の報告の末尾に 1 行で書く
+
+- Perl のコードを書く・直す・調べるときは、先にスキル `perl-testing`(`~/.agents/skills/perl-testing/SKILL.md`)を読む。警告やエラーの原因の値は `Devel::Pinpoint`、性質のテストは `Test2::Tools::FastCheck`、テストの漏れは `Test2::Mutation` で調べる
