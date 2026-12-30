@@ -112,6 +112,7 @@ alias en='() { fzf-memo $OBSIDIAN_ENGLISH_DIR; }'
 alias english='() { fzf-memo $OBSIDIAN_ENGLISH_DIR; }'
 
 alias jp="perl -MARGV::JSON -MDDP -anl -E "
+alias cv="caravan"
 
 bindkey -e
 bindkey '^r' fzf-select-history
