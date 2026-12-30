@@ -1,5 +1,6 @@
-# CPAN modules for the tools in bin/. Install with `carmel install` in this folder;
+# CPAN modules for the tools in bin/, installed into local/ by Caravan, see README.md;
 # the tools load them through `use agents` (lib/agents.pm). Versions are pinned in cpanfile.snapshot.
+requires 'perl', '5.044';
 requires 'Cpanel::JSON::XS';
 requires 'IPC::Run3';
 requires 'Path::Tiny';

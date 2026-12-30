@@ -6,6 +6,6 @@
 !/agents/skills/perl-testing/
 !/agents/skills/polish-pr/
 
-# Carmel state for the agents tools (agents/cpanfile).
+# What Caravan installs for the agents tools (agents/cpanfile).
 /agents/local/
-/agents/.carmel/
+/agents/.caravan/
