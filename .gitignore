@@ -3,6 +3,7 @@
 # agents: track the shared instructions, own tools and own skills only.
 # Skills installed by tools (see agents/.skill-lock.json) and synced ones stay local.
 /agents/skills/*
+!/agents/skills/perl-testing/
 !/agents/skills/polish-pr/
 
 # Carmel state for the agents tools (agents/cpanfile).
