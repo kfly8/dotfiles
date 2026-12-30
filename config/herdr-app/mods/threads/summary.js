@@ -82,8 +82,8 @@ export class Summary {
         .child(div().text_size(TEXT).line_height(LINE).child(goal.reason)));
   }
 
-  // Opens a page in a window in front of the app (lib/view.pl), else in the browser.
-  look(page, thread, cx) {
+  // Shows a page in a window in front of the app (lib/view.pl), else in the browser.
+  preview(page, thread, cx) {
     const { zoom, dark } = settings();
     const shown = ofShownTab(this.running()).some((x) => x.terminal === thread.terminal);
     const request = { url: page.url, title: page.text, terminal: shown ? undefined : thread.terminal, zoom, dark };
@@ -93,6 +93,7 @@ export class Summary {
     });
   }
 
+  // A click opens it in the browser, which can do more than the window of the preview.
   page(page, address, thread) {
     const t = theme();
     return v_flex()
@@ -102,12 +103,25 @@ export class Summary {
       .rounded(6)
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
-      .on_click(only((cx) => this.look(page, thread, cx)))
+      .on_click(only((cx) => cx.open_url(page.url)))
       .when(!!page.text, (el) => el.child(div().text_size(TEXT).line_height(LINE).child(page.text)))
       .child(h_flex()
         .gap(8)
+        .items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(SMALL).text_color(t.accent).child(address))
-        .child(div().flex_none().text_size(SMALL).text_color(t.dim).child(ago(page.at))));
+        .child(div().flex_none().text_size(SMALL).text_color(t.dim).child(ago(page.at)))
+        .child(div()
+          .id(`preview-${thread.id}-${page.url}`)
+          .flex_none()
+          .px(6)
+          .rounded(4)
+          .border(1)
+          .border_color(t.border)
+          .text_size(SMALL)
+          .text_color(t.muted)
+          .hover((s) => s.bg(t.selected).text_color(t.foreground))
+          .on_click(only((cx) => this.preview(page, thread, cx)))
+          .child("プレビュー")));
   }
 
   // The pages of a server. Only the server named last is open at first.
